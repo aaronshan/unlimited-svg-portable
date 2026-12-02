@@ -66,8 +66,21 @@ def main():
         "projector": model.model.projector,
         "clip_embeddings": model.model.vision_model.embeddings,
     }
-    for i in (0, 1, 11, 23):
+    for i in range(24):
         modules[f"clip_l{i}"] = model.model.vision_model.transformer.layers[i]
+    layer23 = model.model.vision_model.transformer.layers[23]
+    modules.update(
+        {
+            "clip_l23_ln1": layer23.layer_norm1,
+            "clip_l23_qkv": layer23.self_attn.qkv_proj,
+            "clip_l23_attn": layer23.self_attn,
+            "clip_l23_out_proj": layer23.self_attn.out_proj,
+            "clip_l23_ln2": layer23.layer_norm2,
+            "clip_l23_fc1": layer23.mlp.fc1,
+            "clip_l23_fc2": layer23.mlp.fc2,
+            "clip_l23_mlp": layer23.mlp,
+        }
+    )
     for name, module in modules.items():
         handles.append(module.register_forward_hook(make_hook(name)))
 
@@ -114,6 +127,8 @@ def main():
     if missing:
         raise SystemExit(f"missing captures: {missing}")
 
+    extra = {k: v for k, v in captured.items() if k.startswith("clip_l23_")}
+    layers = {f"clip_l{i}": captured[f"clip_l{i}"] for i in range(24)}
     np.savez(
         OUT / "torch.npz",
         sam=captured["sam_model"],
@@ -121,12 +136,10 @@ def main():
         projector=captured["projector"],
         logits=captured["logits"],
         clip_embeddings=captured["clip_embeddings"],
-        clip_l0=captured["clip_l0"],
-        clip_l1=captured["clip_l1"],
-        clip_l11=captured["clip_l11"],
-        clip_l23=captured["clip_l23"],
         input_ids=input_ids,
         mask=mask,
+        **layers,
+        **extra,
     )
     print("[done] wrote", OUT / "torch.npz", flush=True)
     print(

@@ -48,14 +48,38 @@ def main():
     layers = {}
     for i, layer in enumerate(model.vision_model.transformer.layers):
         h = layer(h)
-        if i in (0, 1, 11, 23):
+        if i in (0, 1, 11, 22, 23):
             layers[f"clip_l{i}"] = h
     clip = h
+
+    layer23 = model.vision_model.transformer.layers[23]
+    x22 = layers["clip_l22"]
+    ln1 = layer23.layer_norm1(x22)
+    qkv = layer23.self_attn.qkv_proj(ln1)
+    attn = layer23.self_attn(ln1)
+    res1 = x22 + attn
+    ln2 = layer23.layer_norm2(res1)
+    fc1 = layer23.mlp.fc1(ln2)
+    act = layer23.mlp.activation_fn(fc1)
+    fc2 = layer23.mlp.fc2(act)
+    mlp = layer23.mlp(ln2)
+    internals = {
+        "clip_l23_ln1": ln1,
+        "clip_l23_qkv": qkv,
+        "clip_l23_attn": attn,
+        "clip_l23_out_proj": attn,
+        "clip_l23_ln2": ln2,
+        "clip_l23_fc1": fc1,
+        "clip_l23_fc2": fc2,
+        "clip_l23_mlp": mlp,
+        "clip_l23_res1": res1,
+        "clip_l23_act": act,
+    }
     merged = mx.concatenate(
         (clip[:, 1:], sam.flatten(start_axis=1, end_axis=2)), axis=-1
     )
     projector = model.projector(merged)
-    mx.eval(sam, embeddings, *layers.values(), clip, projector)
+    mx.eval(sam, embeddings, *layers.values(), *internals.values(), clip, projector)
     print(
         "[features]",
         "sam", tuple(sam.shape),
@@ -88,7 +112,9 @@ def main():
         clip_l0=to_np(layers["clip_l0"]),
         clip_l1=to_np(layers["clip_l1"]),
         clip_l11=to_np(layers["clip_l11"]),
+        clip_l22=to_np(layers["clip_l22"]),
         clip_l23=to_np(layers["clip_l23"]),
+        **{k: to_np(v) for k, v in internals.items()},
         projector=to_np(projector),
         logits=to_np(logits)[0],
         input_ids=data["input_ids"],

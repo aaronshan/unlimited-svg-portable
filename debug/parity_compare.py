@@ -76,7 +76,25 @@ def main():
 
     reports = []
     reports.append(compare("sam", flatten_sam(torch_data["sam"]), flatten_sam(mlx_data["sam"])))
-    for key in ("clip_embeddings", "clip_l0", "clip_l1", "clip_l11", "clip_l23"):
+    keys = [
+        "clip_embeddings",
+        "clip_l0",
+        "clip_l1",
+        "clip_l11",
+        "clip_l22",
+        "clip_l23",
+        "clip_l23_ln1",
+        "clip_l23_qkv",
+        "clip_l23_attn",
+        "clip_l23_out_proj",
+        "clip_l23_ln2",
+        "clip_l23_fc1",
+        "clip_l23_fc2",
+        "clip_l23_mlp",
+    ]
+    for key in keys:
+        if key not in torch_data or key not in mlx_data:
+            continue
         reports.append(
             compare(
                 key,
