@@ -180,6 +180,7 @@ def run_image(
 
     (out / "raw.txt").write_text(raw, encoding="utf-8")
     stats = {
+        "backend": "torch",
         "device": backend.device_name,
         "dtype": str(backend.dtype).replace("torch.", ""),
         "attention": backend.attention,

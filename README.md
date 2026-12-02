@@ -30,6 +30,10 @@ cd unlimited-svg-portable
 
 # 低显存档：1024 输入 + 8192 token 上限
 .venv/bin/python run.py --image testdata/bar_chart.png --out outputs/lowmem --profile low-mem
+
+# MLX backend（Apple GPU，需先 ./setup_mlx.sh）
+.venv-mlx/bin/python run.py --image testdata/bar_chart.png \
+  --out outputs/mlx --backend mlx
 ```
 
 `run_mps.py` 保留为兼容入口，等价于 `run.py --device mps`。
@@ -45,8 +49,14 @@ python render_compare.py
 ## 服务化
 
 ```bash
+# torch / MPS 服务
 uv pip install --python .venv/bin/python -r requirements-serve.txt
-.venv/bin/python serve.py --host 127.0.0.1 --port 8000
+.venv/bin/python serve.py --host 127.0.0.1 --port 8000 --backend torch
+
+# MLX 服务（独立环境）
+./setup_mlx.sh
+.venv-mlx/bin/python serve.py --host 127.0.0.1 --port 8001 --backend mlx
+
 # 浏览器打开 http://127.0.0.1:8000/（含上传与流式预览）
 # API 文档 http://127.0.0.1:8000/docs
 ```
@@ -65,9 +75,15 @@ curl -N -F "file=@testdata/bar_chart.png" -F "max_new_tokens=2000" \
 - 默认绑定 `127.0.0.1`；单模型单请求串行，避免 MPS 并发内存问题
 - 可选 `--api-key` / `SVG_API_KEY`，通过 `X-API-Key` 校验
 
-## MLX Spike
+## MLX
 
-`mlx-vlm 0.3.5` 的 DeepSeek-OCR 实现与 Unlimited-SVG 架构、权重键匹配，已跑通同一张图：
+MLX 已产品化：正式入口是 `mlx_engine.py`，CLI 用 `run.py --backend mlx`，服务用 `serve.py --backend mlx`；`debug/mlx_spike.py` 保留为诊断脚本。安装：
+
+```bash
+./setup_mlx.sh
+```
+
+`mlx-vlm 0.3.5` 的 DeepSeek-OCR 实现与 Unlimited-SVG 架构、权重键匹配，同一张图的实测：
 
 | | MPS | MLX |
 | --- | ---: | ---: |
@@ -85,6 +101,13 @@ MLX 解码约为 MPS 的 2.8 倍，运行峰值更低；修复视觉分支、cac
 评估结论：**iPad（16GB）优先用 MLX Swift 试点；iPhone 8GB 只做 low-mem R&D；Android 暂缓**。详见 [docs/MOBILE.md](./docs/MOBILE.md)。
 
 ## Backend 与 Profile
+
+| backend | 运行环境 | 说明 |
+| --- | --- | --- |
+| `torch` | `.venv` | MPS / CUDA / CPU，默认 |
+| `mlx` | `.venv-mlx` | Apple GPU，BF16，需 `setup_mlx.sh` |
+
+`--backend auto` 会根据当前环境是否安装 MLX 自动选择；两个环境的依赖不同，不能混用。
 
 | device | dtype（auto） | autocast | attention（auto） | 状态 |
 | --- | --- | --- | --- | --- |
@@ -107,7 +130,7 @@ uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python -m pytest
 ```
 
-覆盖 backend 解析策略、补丁幂等性、SVG 提取/合法性；不加载 6.7GB 权重。
+覆盖 backend 解析策略、补丁幂等性、SVG 提取/合法性与服务接口；不加载 6.7GB 权重。
 
 ## Benchmark / 评测
 
@@ -142,6 +165,7 @@ uv pip install --python .venv/bin/python -r requirements-bench.txt
 2. 模型 checkpoint 的 safetensors 没有 metadata，需走全量 `state_dict` 加载；加载后必须释放，否则多占 6.7GB 并触发 swap。
 3. CUDA / ROCm / XPU 的路径已写进 backend 配置，但本机无对应硬件，**未验证**；官方仅支持 x86-64 Linux + NVIDIA。
 4. 默认输入 2048×2048（补灰边、不切 tile）；`low-mem` 使用 1024。单图单进程。
+5. torch 与 MLX 使用不同虚拟环境：`.venv` / `.venv-mlx`，不要混装；服务默认单请求串行。
 
 ## 目录
 
@@ -153,13 +177,16 @@ uv pip install --python .venv/bin/python -r requirements-bench.txt
 | `backend.py` | 设备/精度/autocast/attention 策略 |
 | `engine.py` | 模型加载与单图推理 |
 | `svg_utils.py` | SVG 提取与结构统计 |
-| `run.py` | 统一 CLI |
+| `run.py` | 统一 CLI（`--backend auto|torch|mlx`） |
 | `run_mps.py` | MPS 兼容入口 |
+| `mlx_engine.py` | MLX 正式 backend |
+| `profiles.py` | 共享 profile 配置 |
+| `setup_mlx.sh` | MLX 环境 + 服务/评测依赖安装 |
 | `serve.py` | FastAPI + SSE 服务 |
 | `web/` | 本地上传/流式预览页面 |
 | `requirements-serve.txt` | 服务依赖 |
 | `mlx_patch.py` | mlx-vlm 0.3.5 适配补丁 |
-| `requirements-mlx.txt` | MLX spike 依赖 |
+| `requirements-mlx.txt` | MLX 依赖参考（推荐用 setup_mlx.sh） |
 | `bench.py` | manifest benchmark + baseline 回归 |
 | `eval_metrics.py` | 渲染、SSIM/边缘/颜色/文字指标 |
 | `requirements-bench.txt` | benchmark 评测依赖 |

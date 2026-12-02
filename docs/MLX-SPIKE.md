@@ -23,6 +23,17 @@ Unlimited-SVG 的 MLX 改造**可行且已对齐到可作为生产候选**：`ml
 
 MLX 解码约为 MPS 的 **2.8 倍**，运行峰值低约 1GB；加载峰值 18.69GB 是“模型随机初始化 + 原始权重同时在内存”的瞬时值。
 
+## 产品化入口
+
+- `mlx_engine.py`：正式 MLX backend（加载、预处理、生成、统计、流式回调）
+- `run.py --backend mlx`：CLI
+- `serve.py --backend mlx`：FastAPI + SSE 服务
+- `bench.py --backend mlx`：benchmark
+- `setup_mlx.sh`：创建 `.venv-mlx`、安装 mlx-vlm、打补丁、安装服务/评测依赖
+- `debug/mlx_spike.py`、`debug/parity_*`：诊断与对齐脚本，保留用于回归
+
+两个环境不能混用：`.venv` 是 torch/MPS，`.venv-mlx` 是 MLX。
+
 ## 对齐过程
 
 初始实现虽然能生成合法 SVG，但质量明显偏低。逐阶段对比（同一 `input_prepared.png`、同一 1060 个 token 的 prompt、同一 tokenizer 编码）后定位到视觉塔：
@@ -81,5 +92,6 @@ uv pip install --python .venv-mlx/bin/python pip
 
 - CLIP 最终层 cosine 0.958、projector 0.967、首步 logits 0.926，仍有数值差异；来自 24 层 CLIP 在 bf16 下的累积误差、SDPA/softmax 实现差异，而非结构错误。
 - shapes / chart / photo 三类均已完成验证。照片（15,825 tokens）：MPS 408.6s、38.7KB/439 元素、SSIM 0.2302/edge 0.2809/color 0.8414；MLX 147.2s、41.4KB/522 元素、SSIM 0.2277/edge 0.3090/color 0.8278。质量持平，速度快约 2.8 倍。
-- 仍是 spike：未接入 `run.py` 的 backend 抽象或 FastAPI 服务；仅 BF16，尚未量化。
+- 生产路径已接入 CLI、FastAPI 服务和 benchmark；`debug/mlx_spike.py` 仅作为诊断脚本保留。
+- 仅 BF16，4-bit 量化尚未验证；量化后才能覆盖 16GB iPad / 小显存场景。
 - 加载峰值 18.69GB 接近 19GB 推荐上限；运行峰值 13.19GB。

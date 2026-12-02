@@ -37,6 +37,22 @@ def replace(path: Path, old: str, new: str) -> None:
     print(f"[patch] {path.name}")
 
 
+def verify() -> tuple[bool, list[str]]:
+    """Return whether the four fixes are present."""
+    checks = {
+        "deepseekocr.py": "mx.sum(pixel_values[1]).item() != 0",
+        "language.py": "create_attention_mask(h, cache)",
+        "vision.py": "bicubic_interpolate(\n                old_pos_embed",
+        "sam.py": "(mx.arange(max_rel_dist, dtype=mx.float32) + 0.5) * scale - 0.5",
+    }
+    missing = []
+    for filename, needle in checks.items():
+        source = (BASE / filename).read_text(encoding="utf-8")
+        if needle not in source:
+            missing.append(filename)
+    return not missing, missing
+
+
 def main() -> None:
     replace(
         BASE / "deepseekocr.py",

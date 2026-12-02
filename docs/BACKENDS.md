@@ -1,6 +1,8 @@
 # Backend 设计
 
-`backend.py` 把平台差异收敛成一个 `Backend` 对象；`engine.py` 只依赖这个对象，模型补丁只依赖 `device` / `dtype` / `portable_autocast`。
+`backend.py` 是 **torch 后端**的设备策略：把平台差异收敛成一个 `Backend` 对象；`engine.py` 只依赖这个对象，模型补丁只依赖 `device` / `dtype` / `portable_autocast`。
+
+**MLX 是独立运行时**，不经过 `backend.py` 的 torch device 抽象：入口是 `mlx_engine.py`，CLI 用 `run.py --backend mlx`，服务用 `serve.py --backend mlx`；详见 [MLX-SPIKE.md](./MLX-SPIKE.md)。
 
 ## 解析顺序
 

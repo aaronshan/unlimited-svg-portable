@@ -24,11 +24,7 @@ DTYPES = {
     "fp32": torch.float32,
 }
 ATTENTION_IMPLS = ("auto", "eager", "sdpa", "flash_attention_2")
-PROFILES = {
-    "default": {"size": 2048, "max_new_tokens": 30000},
-    "low-mem": {"size": 1024, "max_new_tokens": 8192},
-    "compat": {"size": 2048, "max_new_tokens": 30000},
-}
+from profiles import PROFILES
 
 
 def device_available(name: str) -> bool:

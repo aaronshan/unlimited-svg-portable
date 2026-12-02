@@ -13,8 +13,12 @@ import json
 import time
 from pathlib import Path
 
-from backend import ATTENTION_IMPLS, DEVICES, DTYPES, PROFILES, Backend
-from engine import load_model, run_image
+from profiles import PROFILES, resolve_profile
+
+BACKENDS = ("auto", "torch", "mlx")
+DEVICES = ("auto", "cuda", "mps", "cpu")
+DTYPE_NAMES = ("auto", "bf16", "fp16", "fp32")
+ATTENTION_IMPLS = ("auto", "eager", "sdpa", "flash_attention_2")
 
 METRIC_KEYS = ("ssim", "edge_score", "color_score", "text_score")
 
@@ -29,8 +33,9 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--out", default="outputs/bench", help="output directory")
     parser.add_argument("--model", default="model", help="local model directory")
+    parser.add_argument("--backend", default="auto", choices=BACKENDS)
     parser.add_argument("--device", default="auto", choices=DEVICES)
-    parser.add_argument("--dtype", default="auto", choices=tuple(DTYPES))
+    parser.add_argument("--dtype", default="auto", choices=DTYPE_NAMES)
     parser.add_argument("--profile", default="default", choices=tuple(PROFILES))
     parser.add_argument("--attention", default="auto", choices=ATTENTION_IMPLS)
     parser.add_argument("--size", type=int, default=None)
@@ -151,41 +156,86 @@ def main() -> int:
     if not entries:
         raise SystemExit(f"manifest is empty: {manifest_path}")
 
-    backend = Backend.resolve(
-        device=args.device,
-        dtype=args.dtype,
-        profile=args.profile,
-        attention=args.attention,
-        size=args.size,
-        max_new_tokens=args.max_new_tokens,
-    )
-    print(f"[backend] {backend.describe()}", flush=True)
-    if backend.device_name == "cpu" and not args.allow_slow:
-        raise SystemExit(
-            "CPU inference is extremely slow; pass --allow-slow to proceed."
-        )
+    backend_name = args.backend
+    if backend_name == "auto":
+        try:
+            import mlx_engine
+
+            backend_name = "mlx" if mlx_engine.is_available() else "torch"
+        except Exception:
+            backend_name = "torch"
+    size, max_new = resolve_profile(args.profile, args.size, args.max_new_tokens)
 
     out_root = Path(args.out)
     out_root.mkdir(parents=True, exist_ok=True)
 
-    t0 = time.time()
-    tokenizer, model = load_model(args.model, backend)
-    load_seconds = time.time() - t0
+    if backend_name == "mlx":
+        import mlx_engine
+
+        if args.device not in ("auto", "mps"):
+            raise SystemExit("MLX backend uses the Apple GPU; use --device auto or mps.")
+        if args.dtype not in ("auto", "bf16"):
+            raise SystemExit("MLX backend currently supports bf16 only.")
+        backend_desc = mlx_engine.describe()
+        print(f"[backend] {backend_desc}", flush=True)
+        tokenizer, model, load_seconds, load_peak = mlx_engine.load_model(args.model)
+
+        def run_case(entry, case_dir):
+            return mlx_engine.run_image(
+                tokenizer,
+                model,
+                entry["image"],
+                case_dir,
+                temperature=float(entry.get("temperature", 0.0)),
+                size=size,
+                max_new_tokens=entry.get("max_new_tokens") or max_new,
+                load_seconds=load_seconds,
+                load_peak_gb=load_peak,
+                progress_every=0,
+            )
+
+    else:
+        from backend import Backend
+        from engine import load_model, run_image
+
+        torch_backend = Backend.resolve(
+            device=args.device,
+            dtype=args.dtype,
+            profile=args.profile,
+            attention=args.attention,
+            size=size,
+            max_new_tokens=max_new,
+        )
+        backend_desc = torch_backend.describe()
+        print(f"[backend] {backend_desc}", flush=True)
+        if torch_backend.device_name == "cpu" and not args.allow_slow:
+            raise SystemExit(
+                "CPU inference is extremely slow; pass --allow-slow to proceed."
+            )
+        t0 = time.time()
+        tokenizer, model = load_model(args.model, torch_backend)
+        load_seconds = time.time() - t0
+
+        def run_case(entry, case_dir):
+            return run_image(
+                tokenizer,
+                model,
+                torch_backend,
+                entry["image"],
+                case_dir,
+                temperature=float(entry.get("temperature", 0.0)),
+                size=size,
+                max_new_tokens=entry.get("max_new_tokens") or max_new,
+                progress_every=0,
+                load_seconds=load_seconds,
+            )
+
     rows = []
     for entry in entries:
         name = entry["name"]
         print(f"[run] {name}", flush=True)
         case_dir = out_root / name
-        stats = run_image(
-            tokenizer,
-            model,
-            backend,
-            entry["image"],
-            case_dir,
-            temperature=float(entry.get("temperature", 0.0)),
-            max_new_tokens=entry.get("max_new_tokens"),
-            progress_every=0,
-        )
+        stats = run_case(entry, case_dir)
 
         metrics = None
         if args.eval and stats["svg_ok"]:
@@ -235,7 +285,7 @@ def main() -> int:
         )
 
     summary = {
-        "backend": backend.describe(),
+        "backend": backend_desc,
         "load_seconds": round(load_seconds, 2),
         "manifest": str(manifest_path),
         "eval": args.eval,

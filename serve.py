@@ -5,6 +5,10 @@ Endpoints:
     GET  /v1/backend
     POST /v1/svg          JSON response with the complete SVG
     POST /v1/svg/stream   SSE stream: start -> token* -> done | error
+
+Backends are selected lazily:
+    torch  engine.py (requires .venv)
+    mlx    mlx_engine.py (requires .venv-mlx)
 """
 from __future__ import annotations
 
@@ -32,17 +36,24 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from transformers import TextIteratorStreamer
 
-from backend import ATTENTION_IMPLS, DEVICES, DTYPES, PROFILES, Backend
-from engine import load_model, run_image
+from profiles import PROFILES, resolve_profile
 
 ROOT = Path(__file__).resolve().parent
 WEB_DIR = ROOT / "web"
 ALLOWED_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+BACKENDS = ("auto", "torch", "mlx")
+DEVICES = ("auto", "cuda", "mps", "cpu")
+DTYPE_NAMES = ("auto", "bf16", "fp16", "fp32")
+ATTENTION_IMPLS = ("auto", "eager", "sdpa", "flash_attention_2")
+
+# Set by the torch lifespan; tests monkeypatch this symbol.
+run_image = None
 
 
 @dataclass
 class Settings:
     model: str = "model"
+    backend: str = "auto"
     device: str = "auto"
     dtype: str = "auto"
     profile: str = "default"
@@ -51,6 +62,19 @@ class Settings:
     api_key: str | None = None
     work_dir: str = "runs"
     max_upload_mb: int = 25
+
+
+def resolve_backend_name(requested: str) -> str:
+    if requested != "auto":
+        return requested
+    try:
+        import mlx_engine
+
+        if mlx_engine.is_available():
+            return "mlx"
+    except Exception:
+        pass
+    return "torch"
 
 
 def sse_event(event: str, data: dict) -> str:
@@ -68,6 +92,45 @@ def _validate_params(temperature: float, max_new_tokens: int | None, size: int |
         raise HTTPException(status_code=400, detail="size must be in [256, 2048]")
 
 
+def _run_sync(
+    app: FastAPI,
+    image_path: Path,
+    out_dir: Path,
+    *,
+    temperature: float,
+    size: int,
+    max_new_tokens: int,
+    streamer=None,
+    on_token=None,
+) -> dict:
+    if app.state.runtime == "mlx":
+        return app.state.mlx_engine.run_image(
+            app.state.tokenizer,
+            app.state.model,
+            image_path,
+            out_dir,
+            temperature=temperature,
+            size=size,
+            max_new_tokens=max_new_tokens,
+            on_token=on_token,
+            load_seconds=app.state.load_seconds,
+            load_peak_gb=app.state.load_peak_gb,
+            progress_every=0,
+        )
+    return run_image(
+        app.state.tokenizer,
+        app.state.model,
+        app.state.backend,
+        image_path,
+        out_dir,
+        temperature=temperature,
+        size=size,
+        max_new_tokens=max_new_tokens,
+        progress_every=0,
+        streamer=streamer,
+    )
+
+
 def _create_app(
     settings: Settings | None = None,
     *,
@@ -80,40 +143,78 @@ def _create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        global run_image
+
+        load_seconds = 0.0
+        load_peak_gb = None
         if injected:
-            resolved_backend, resolved_tokenizer, resolved_model = (
-                backend,
-                tokenizer,
-                model,
-            )
+            resolved_backend = backend
+            resolved_tokenizer = tokenizer
+            resolved_model = model
+            app.state.runtime = "torch"
+            app.state.backend = resolved_backend
+            app.state.describe = resolved_backend.describe()
         else:
-            resolved_backend = Backend.resolve(
-                device=settings.device,
-                dtype=settings.dtype,
-                profile=settings.profile,
-                attention=settings.attention,
-            )
-            if resolved_backend.device_name == "cpu" and not settings.allow_slow:
-                raise RuntimeError(
-                    "CPU inference is extremely slow; restart with --allow-slow"
+            name = resolve_backend_name(settings.backend)
+            if name == "mlx":
+                try:
+                    import mlx_engine
+                except Exception as exc:
+                    raise RuntimeError(
+                        "MLX backend is not installed in this environment. "
+                        "Use .venv-mlx (see docs/MLX-SPIKE.md)."
+                    ) from exc
+                (
+                    resolved_tokenizer,
+                    resolved_model,
+                    load_seconds,
+                    load_peak_gb,
+                ) = mlx_engine.load_model(settings.model)
+                app.state.runtime = "mlx"
+                app.state.mlx_engine = mlx_engine
+                app.state.describe = mlx_engine.describe()
+            else:
+                try:
+                    from backend import Backend
+                    from engine import load_model, run_image as torch_run_image
+                except Exception as exc:
+                    raise RuntimeError(
+                        "Torch backend is not installed in this environment. "
+                        "Use .venv, or start with --backend mlx in .venv-mlx."
+                    ) from exc
+                run_image = torch_run_image
+                resolved_backend = Backend.resolve(
+                    device=settings.device,
+                    dtype=settings.dtype,
+                    profile=settings.profile,
+                    attention=settings.attention,
                 )
-            resolved_tokenizer, resolved_model = load_model(
-                settings.model, resolved_backend
-            )
-        app.state.backend = resolved_backend
+                if resolved_backend.device_name == "cpu" and not settings.allow_slow:
+                    raise RuntimeError(
+                        "CPU inference is extremely slow; restart with --allow-slow"
+                    )
+                resolved_tokenizer, resolved_model = load_model(
+                    settings.model, resolved_backend
+                )
+                app.state.runtime = "torch"
+                app.state.backend = resolved_backend
+                app.state.describe = resolved_backend.describe()
+
         app.state.tokenizer = resolved_tokenizer
         app.state.model = resolved_model
+        app.state.load_seconds = load_seconds
+        app.state.load_peak_gb = load_peak_gb
         app.state.lock = asyncio.Lock()
         Path(settings.work_dir).mkdir(parents=True, exist_ok=True)
         logging.getLogger("uvicorn.error").info(
-            "[serve] %s", resolved_backend.describe()
+            "[serve] runtime=%s %s", app.state.runtime, app.state.describe
         )
         yield
 
     app = FastAPI(
         title="Unlimited-SVG Portable",
-        version="0.2.0",
-        description="Local image-to-SVG service (MPS/CUDA/CPU backends).",
+        version="0.3.0",
+        description="Local image-to-SVG service (torch MPS/CUDA/CPU or Apple MLX).",
         lifespan=lifespan,
     )
     app.add_middleware(
@@ -147,13 +248,15 @@ def _create_app(
         return {
             "status": "ok",
             "model_loaded": loaded,
-            "backend": app.state.backend.describe() if loaded else None,
+            "runtime": getattr(app.state, "runtime", None),
+            "backend": app.state.describe if loaded else None,
         }
 
     @app.get("/v1/backend", dependencies=[Depends(require_key)])
     def backend_info():
         return {
-            "backend": app.state.backend.describe(),
+            "runtime": app.state.runtime,
+            "backend": app.state.describe,
             "model": settings.model,
             "endpoints": ["/v1/svg", "/v1/svg/stream", "/docs"],
         }
@@ -170,6 +273,9 @@ def _create_app(
         data, suffix = await read_upload(file)
         request_id = uuid.uuid4().hex
         started = time.time()
+        resolved_size, resolved_max = resolve_profile(
+            settings.profile, size, max_new_tokens
+        )
 
         async with app.state.lock:
             with tempfile.TemporaryDirectory(
@@ -180,16 +286,13 @@ def _create_app(
                 image_path.write_bytes(data)
                 try:
                     stats = await asyncio.to_thread(
-                        run_image,
-                        app.state.tokenizer,
-                        app.state.model,
-                        app.state.backend,
+                        _run_sync,
+                        app,
                         image_path,
                         out_dir,
                         temperature=temperature,
-                        size=size,
-                        max_new_tokens=max_new_tokens,
-                        progress_every=0,
+                        size=resolved_size,
+                        max_new_tokens=resolved_max,
                     )
                 except Exception as exc:  # noqa: BLE001 - surface as HTTP 500
                     raise HTTPException(
@@ -205,7 +308,8 @@ def _create_app(
                 )
                 payload = {
                     "id": request_id,
-                    "backend": app.state.backend.describe(),
+                    "runtime": app.state.runtime,
+                    "backend": app.state.describe,
                     "svg": svg,
                     "stats": stats,
                     "elapsed_seconds": round(time.time() - started, 2),
@@ -239,6 +343,9 @@ def _create_app(
         data, suffix = await read_upload(file)
         request_id = uuid.uuid4().hex
         started = time.time()
+        resolved_size, resolved_max = resolve_profile(
+            settings.profile, size, max_new_tokens
+        )
 
         async def event_stream():
             async with app.state.lock:
@@ -248,61 +355,112 @@ def _create_app(
                     out_dir = Path(tmp)
                     image_path = out_dir / f"input{suffix}"
                     image_path.write_bytes(data)
-                    streamer = TextIteratorStreamer(
-                        app.state.tokenizer,
-                        skip_prompt=True,
-                        skip_special_tokens=True,
-                    )
-                    results: queue.Queue = queue.Queue()
-
-                    def worker():
-                        try:
-                            stats = run_image(
-                                app.state.tokenizer,
-                                app.state.model,
-                                app.state.backend,
-                                image_path,
-                                out_dir,
-                                temperature=temperature,
-                                size=size,
-                                max_new_tokens=max_new_tokens,
-                                progress_every=0,
-                                streamer=streamer,
-                            )
-                            results.put(("done", stats))
-                        except Exception as exc:  # noqa: BLE001 - sent to client
-                            results.put(("error", f"{type(exc).__name__}: {exc}"))
-
-                    thread = threading.Thread(target=worker, daemon=True)
-                    thread.start()
                     yield sse_event(
                         "start",
                         {
                             "id": request_id,
-                            "backend": app.state.backend.describe(),
+                            "runtime": app.state.runtime,
+                            "backend": app.state.describe,
                         },
                     )
 
-                    while True:
-                        try:
-                            text = await asyncio.to_thread(
-                                streamer.text_queue.get, True, 1.0
-                            )
-                        except queue.Empty:
-                            if not thread.is_alive():
-                                break
-                            yield ": keepalive\n\n"
-                            continue
-                        if text is None:
-                            break
-                        if text:
-                            yield sse_event("token", {"text": text})
+                    if app.state.runtime == "mlx":
+                        results: queue.Queue = queue.Queue()
 
-                    thread.join(timeout=5)
-                    try:
-                        status, result = results.get_nowait()
-                    except queue.Empty:
-                        status, result = ("error", "worker did not return a result")
+                        def on_token(text: str) -> None:
+                            results.put(("token", text))
+
+                        def worker():
+                            try:
+                                stats = app.state.mlx_engine.run_image(
+                                    app.state.tokenizer,
+                                    app.state.model,
+                                    image_path,
+                                    out_dir,
+                                    temperature=temperature,
+                                    size=resolved_size,
+                                    max_new_tokens=resolved_max,
+                                    on_token=on_token,
+                                    load_seconds=app.state.load_seconds,
+                                    load_peak_gb=app.state.load_peak_gb,
+                                    progress_every=0,
+                                )
+                                results.put(("done", stats))
+                            except Exception as exc:  # noqa: BLE001
+                                results.put(("error", f"{type(exc).__name__}: {exc}"))
+
+                        thread = threading.Thread(target=worker, daemon=True)
+                        thread.start()
+                        status, result = None, None
+                        while True:
+                            try:
+                                kind, payload = await asyncio.to_thread(
+                                    results.get, True, 1.0
+                                )
+                            except queue.Empty:
+                                if not thread.is_alive():
+                                    break
+                                yield ": keepalive\n\n"
+                                continue
+                            if kind == "token":
+                                if payload:
+                                    yield sse_event("token", {"text": payload})
+                            else:
+                                status, result = kind, payload
+                                break
+                        thread.join(timeout=5)
+                        if status is None:
+                            try:
+                                status, result = results.get_nowait()
+                            except queue.Empty:
+                                status, result = "error", "worker did not return"
+                    else:
+                        streamer = TextIteratorStreamer(
+                            app.state.tokenizer,
+                            skip_prompt=True,
+                            skip_special_tokens=True,
+                        )
+                        results = queue.Queue()
+
+                        def worker():
+                            try:
+                                stats = run_image(
+                                    app.state.tokenizer,
+                                    app.state.model,
+                                    app.state.backend,
+                                    image_path,
+                                    out_dir,
+                                    temperature=temperature,
+                                    size=resolved_size,
+                                    max_new_tokens=resolved_max,
+                                    progress_every=0,
+                                    streamer=streamer,
+                                )
+                                results.put(("done", stats))
+                            except Exception as exc:  # noqa: BLE001
+                                results.put(("error", f"{type(exc).__name__}: {exc}"))
+
+                        thread = threading.Thread(target=worker, daemon=True)
+                        thread.start()
+                        while True:
+                            try:
+                                text = await asyncio.to_thread(
+                                    streamer.text_queue.get, True, 1.0
+                                )
+                            except queue.Empty:
+                                if not thread.is_alive():
+                                    break
+                                yield ": keepalive\n\n"
+                                continue
+                            if text is None:
+                                break
+                            if text:
+                                yield sse_event("token", {"text": text})
+                        thread.join(timeout=5)
+                        try:
+                            status, result = results.get_nowait()
+                        except queue.Empty:
+                            status, result = "error", "worker did not return"
 
                     if status == "error":
                         yield sse_event("error", {"id": request_id, "error": result})
@@ -327,6 +485,7 @@ def _create_app(
                         "done",
                         {
                             "id": request_id,
+                            "runtime": app.state.runtime,
                             "svg": svg,
                             "stats": result,
                             "elapsed_seconds": round(time.time() - started, 2),
@@ -376,8 +535,9 @@ def main() -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--model", default="model")
+    parser.add_argument("--backend", default="auto", choices=BACKENDS)
     parser.add_argument("--device", default="auto", choices=DEVICES)
-    parser.add_argument("--dtype", default="auto", choices=tuple(DTYPES))
+    parser.add_argument("--dtype", default="auto", choices=DTYPE_NAMES)
     parser.add_argument("--profile", default="default", choices=tuple(PROFILES))
     parser.add_argument("--attention", default="auto", choices=ATTENTION_IMPLS)
     parser.add_argument("--allow-slow", action="store_true")
@@ -394,6 +554,7 @@ def main() -> int:
     logging.basicConfig(level=args.log_level.upper())
     settings = Settings(
         model=args.model,
+        backend=args.backend,
         device=args.device,
         dtype=args.dtype,
         profile=args.profile,
