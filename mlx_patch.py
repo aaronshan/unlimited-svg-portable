@@ -1,12 +1,18 @@
 """Patch mlx-vlm 0.3.5 DeepSeek-OCR for Unlimited-SVG.
 
-Two upstream issues in 0.3.5:
+Four upstream issues in 0.3.5:
 
 1. deepseekocr.py checks ``pixel_values[0][1]`` (a scalar from the patches
    tensor) instead of ``pixel_values[1]`` (the global image), so the whole
    vision branch is skipped and the model only sees text token embeddings.
 2. language.py calls ``create_attention_mask(h, cache[0])`` but mlx-lm's
    helper expects the cache list, not a single KVCache.
+3. sam.py interpolates relative-position embeddings without PyTorch's
+   align_corners=False half-pixel offset, which shifts the 4 global attention
+   blocks.
+4. vision.py uses ``base.interpolate`` (nn.Upsample cubic) for CLIP position
+   embeddings; PyTorch uses F.interpolate(bicubic, antialias=True). Reusing
+   the SAM bicubic kernel aligns the CLIP embeddings.
 
 Run with the MLX environment:
     .venv-mlx/bin/python mlx_patch.py
@@ -41,6 +47,24 @@ def main() -> None:
         BASE / "language.py",
         "create_attention_mask(h, cache[0])",
         "create_attention_mask(h, cache)",
+    )
+    replace(
+        BASE / "vision.py",
+        "from ..base import interpolate",
+        "from ..kernels import bicubic_interpolate",
+    )
+    replace(
+        BASE / "vision.py",
+        "new_pos_embed = interpolate(old_pos_embed, (tgt_size_2d, tgt_size_2d))",
+        "new_pos_embed = bicubic_interpolate(\n"
+        "                old_pos_embed, size=(tgt_size_2d, tgt_size_2d), antialias=True\n"
+        "            )",
+    )
+    replace(
+        BASE / "sam.py",
+        "indices = mx.arange(max_rel_dist, dtype=mx.float32) * scale",
+        "indices = (mx.arange(max_rel_dist, dtype=mx.float32) + 0.5) * scale - 0.5\n"
+        "        indices = mx.clip(indices, 0.0, rel_pos_resized.shape[2] - 1)",
     )
 
 

@@ -24,6 +24,9 @@ __pycache__/
 !/debug/debug_gen.py
 !/debug/debug_matrix.py
 !/debug/mlx_spike.py
+!/debug/parity_compare.py
+!/debug/parity_capture_mlx.py
+!/debug/parity_capture_torch.py
 !/debug/logs/
 /debug/logs/*
 !/debug/logs/log_mps_bf16.log

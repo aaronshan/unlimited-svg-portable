@@ -8,7 +8,7 @@ Unofficial cross-platform runtime for [baidu/Unlimited-SVG](https://github.com/b
 
 - 本机：Apple M4 Pro / 24GB / macOS 27.2.1
 - 模型：3.34B MoE，BF16 权重 6.67GB
-- MPS 可用；MLX spike 解码 121.7 tok/s；FastAPI + SSE 服务已实现
+- MPS 可用；MLX 解码 130 tok/s；FastAPI + SSE 服务已实现
 - 首次 MPS 验证记录见 [REPORT-v1.md](./REPORT-v1.md)；backend 设计见 [docs/BACKENDS.md](./docs/BACKENDS.md)
 
 > 发布仓库不包含 6.7GB 权重、官方代码克隆和运行缓存；`setup.sh` 会自动下载并校验。
@@ -71,12 +71,14 @@ curl -N -F "file=@testdata/bar_chart.png" -F "max_new_tokens=2000" \
 
 | | MPS | MLX |
 | --- | ---: | ---: |
-| TTFT | 4.6s | 5.7s |
-| 解码 | 47.4 tok/s | **121.7 tok/s** |
-| 端到端 | 14.2s | **9.5s** |
+| TTFT | 4.6s | 4.87s |
+| 解码 | 47.4 tok/s | **130.0 tok/s** |
+| 端到端 | 14.2s | **8.6s** |
 | 运行峰值 | 14.16GB | **13.19GB** |
+| SSIM（shapes / chart / photo） | 0.819 / 0.847 / 0.230 | **0.818 / 0.898 / 0.228** |
+| 文字命中 | 1.000 | **1.000** |
 
-MLX 解码约为 MPS 的 2.6 倍，但本次输出把 `SVG TEST 2026` 识别成 `SVG TESTS 2026`，SSIM 0.723 vs 0.819；生产化前需做特征/logits 对齐。详见 [docs/MLX-SPIKE.md](./docs/MLX-SPIKE.md)。
+MLX 解码约为 MPS 的 2.8 倍，运行峰值更低；修复视觉分支、cache、SAM relative-position 和 CLIP position embedding 四处差异后，结构化图的端到端质量与 MPS 持平或更好。CLIP 最终层仍有 bf16 数值残差，详见 [docs/MLX-SPIKE.md](./docs/MLX-SPIKE.md)。
 
 ## 移动端
 

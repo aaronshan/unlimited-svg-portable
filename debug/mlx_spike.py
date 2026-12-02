@@ -8,6 +8,7 @@ avoid another 6.7GB on disk.
 """
 from __future__ import annotations
 
+import argparse
 import gc
 import json
 import time
@@ -25,7 +26,8 @@ from mlx_lm.models.cache import KVCache
 ROOT = Path(__file__).resolve().parent.parent
 MODEL_DIR = ROOT / "model"
 OUT = ROOT / "debug" / "mlx_spike"
-OUT.mkdir(parents=True, exist_ok=True)
+SOURCE = ROOT / "testdata" / "shapes_text.png"
+MAX_NEW = 800
 SIZE = 2048
 IMAGE_TOKEN_ID = 128815
 NUM_QUERIES = 32  # ceil((2048 // 16) / 4)
@@ -133,7 +135,7 @@ def load_weights(model: Model, path: Path) -> float:
 
 
 def prepare_image() -> mx.array:
-    with Image.open(ROOT / "testdata" / "shapes_text.png") as image:
+    with Image.open(SOURCE) as image:
         image = ImageOps.pad(
             image.convert("RGB"),
             (SIZE, SIZE),
@@ -164,6 +166,17 @@ def build_inputs(tokenizer):
 
 
 def main():
+    global OUT, SOURCE, MAX_NEW
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--image", default=str(SOURCE))
+    parser.add_argument("--out", default=str(OUT))
+    parser.add_argument("--max-new-tokens", type=int, default=MAX_NEW)
+    args = parser.parse_args()
+    OUT = Path(args.out)
+    OUT.mkdir(parents=True, exist_ok=True)
+    SOURCE = Path(args.image)
+    MAX_NEW = args.max_new_tokens
+    print(f"[run] image={SOURCE} out={OUT} max_new={MAX_NEW}", flush=True)
     reset_peak()
     tokenizer = AutoTokenizer.from_pretrained(str(MODEL_DIR), trust_remote_code=True)
     image = prepare_image()
@@ -205,7 +218,7 @@ def main():
 
     generated = []
     t2 = time.time()
-    max_new = 800
+    max_new = MAX_NEW
     for step in range(max_new):
         token = int(next_id.item())
         generated.append(token)
