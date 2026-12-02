@@ -1,202 +1,375 @@
-# unlimited-svg-portable
+# Unlimited-SVG Portable
 
-Unofficial cross-platform runtime for [baidu/Unlimited-SVG](https://github.com/baidu/Unlimited-SVG). Current status: Apple Silicon (MPS) verified; CUDA / ROCm / XPU / quantization / serving are on the roadmap.
+[![Unit tests](https://github.com/aaronshan/unlimited-svg-portable/actions/workflows/tests.yml/badge.svg)](https://github.com/aaronshan/unlimited-svg-portable/actions/workflows/tests.yml)
+**English** | [简体中文](README.zh-CN.md)
 
-## 当前状态
+An unofficial, cross-platform runtime for [baidu/Unlimited-SVG](https://github.com/baidu/Unlimited-SVG). It turns a raster image into a complete SVG with a 3.34B-parameter MoE model, and adds the pieces needed to run it outside the official CUDA environment: Apple Silicon backends, a unified CLI, low-memory profiles, an HTTP/SSE service, and a reproducible quality benchmark.
 
-把 [baidu/Unlimited-SVG](https://github.com/baidu/Unlimited-SVG) 从官方 CUDA 环境适配到 macOS MPS，并完成实测验证。
+> This project is not affiliated with, endorsed by, or supported by Baidu. Model weights are **not** redistributed here. `setup.sh` downloads them from the official source and verifies the SHA-256 checksum.
 
-- 本机：Apple M4 Pro / 24GB / macOS 27.2.1
-- 模型：3.34B MoE，BF16 权重 6.67GB
-- MPS 可用；MLX 解码 130 tok/s；FastAPI + SSE 服务已实现
-- 首次 MPS 验证记录见 [REPORT-v1.md](./REPORT-v1.md)；backend 设计见 [docs/BACKENDS.md](./docs/BACKENDS.md)
+## At a glance
 
-> 发布仓库不包含 6.7GB 权重、官方代码克隆和运行缓存；`setup.sh` 会自动下载并校验。
+| Item | Value |
+| --- | --- |
+| Model | 3.34B-parameter MoE, about 0.5B active parameters |
+| Weights | BF16 safetensors, 6.67 GB |
+| Input | 2048 × 2048, letterboxed; 1024 visual tokens |
+| Output | Complete SVG (`path`, `text`, `g`, gradients, patterns, …) |
+| Verified runtime | macOS on Apple Silicon: PyTorch MPS and MLX |
+| Other runtime paths | CUDA is wired but not verified here; CPU works but is very slow |
+| Interfaces | CLI, FastAPI + JSON, SSE streaming, benchmark harness |
+| License | MIT (see [LICENSE](./LICENSE)) |
 
-## 快速开始
+Verified machine: Apple M4 Pro, 24 GB unified memory, macOS 27.2.1.
+
+## Why this port
+
+The upstream project targets x86-64 Linux with an NVIDIA BF16 GPU and uses CUDA-specific device handling. This repository keeps the model and its behavior, while making the runtime portable and observable:
+
+- **PyTorch MPS backend** with device-aware dtype, autocast, and attention policy.
+- **MLX backend** for Apple GPUs, with the upstream `mlx-vlm` differences patched and parity-checked against PyTorch.
+- **One CLI** for both runtimes: `run.py --backend auto|torch|mlx`.
+- **Profiles** for full-quality and memory-constrained runs.
+- **FastAPI service** with JSON and SSE endpoints, plus a small browser UI.
+- **Benchmark harness** with SSIM, edge, color, text-hit, latency, and regression baselines.
+- **Mobile assessment** covering iPad, iPhone, and Android trade-offs.
+
+## Status
+
+| Target | Status | Notes |
+| --- | --- | --- |
+| PyTorch + MPS | Verified | Produces valid SVG; peak runtime memory about 14.2 GB |
+| MLX | Verified | About 2.8× faster decoding than MPS; peak runtime memory about 13.2 GB |
+| FastAPI + SSE | Verified | JSON and streaming endpoints share one serialized model instance |
+| PyTorch + CUDA | Wired, unverified | Requires an NVIDIA GPU and a CUDA-enabled PyTorch install |
+| CPU | Supported, very slow | Requires `--allow-slow`; intended for inspection only |
+| Quantization (INT8/INT4) | Not implemented | Required before 8–16 GB mobile targets are realistic |
+| Mobile app | Not implemented | Feasibility study only; see [docs/MOBILE.md](./docs/MOBILE.md) |
+
+## Requirements
+
+- macOS on Apple Silicon for the verified path. The CUDA path is untested on this machine.
+- Python 3.12 and [uv](https://docs.astral.sh/uv/).
+- 24 GB unified memory recommended for the `default` profile. On a 16 GB machine, start with `--profile low-mem`.
+- About 13.4 GB free disk space during the first download, then about 6.7 GB for the weights.
+- Optional: Chrome and Playwright for SVG rendering and benchmark metrics.
+
+## Installation
+
+### PyTorch / MPS
 
 ```bash
 git clone https://github.com/aaronshan/unlimited-svg-portable.git
 cd unlimited-svg-portable
-
-# 若尚未部署
 ./setup.sh
-
-# 图表 / 几何图（贪心，自动选择 cuda > mps > cpu）
-.venv/bin/python run.py --image testdata/bar_chart.png --out outputs/my_run --device auto
-
-# 自然照片（官方建议 0.5–0.8）
-.venv/bin/python run.py --image testdata/photo.jpg --out outputs/my_photo --temperature 0.6
-
-# 低显存档：1024 输入 + 8192 token 上限
-.venv/bin/python run.py --image testdata/bar_chart.png --out outputs/lowmem --profile low-mem
-
-# MLX backend（Apple GPU，需先 ./setup_mlx.sh）
-.venv-mlx/bin/python run.py --image testdata/bar_chart.png \
-  --out outputs/mlx --backend mlx
 ```
 
-`run_mps.py` 保留为兼容入口，等价于 `run.py --device mps`。
+`setup.sh` downloads the official model definition files and the 6.67 GB safetensors checkpoint from ModelScope, verifies the checkpoint SHA-256, creates `.venv`, installs the pinned PyTorch stack, and applies `patch_model.py`.
 
-输出：`output.svg`、`raw.txt`、`stats.json`、`input_prepared.png`。
+### MLX
 
-渲染对比（可选，需要 Playwright + Chrome）：
+Run this **after** `setup.sh`; the MLX environment reuses the downloaded weights.
 
 ```bash
-python render_compare.py
+./setup_mlx.sh
 ```
 
-## 服务化
+`setup_mlx.sh` creates a separate `.venv-mlx`, installs `mlx`, `mlx-lm`, and `mlx-vlm 0.3.5`, applies `mlx_patch.py`, and installs the service/benchmark dependencies.
+
+The two environments are intentionally separate. Do not install MLX into `.venv` or PyTorch into `.venv-mlx`. If you update `mlx-vlm` or pull new patch code, re-apply the patches:
 
 ```bash
-# torch / MPS 服务
+.venv-mlx/bin/python mlx_patch.py
+```
+
+### Development and benchmark dependencies
+
+```bash
+uv pip install --python .venv/bin/python -r requirements-dev.txt
+uv pip install --python .venv/bin/python -r requirements-bench.txt
+```
+
+## Quick start
+
+### Torch / MPS
+
+```bash
+# Geometry and text: deterministic, greedy decoding
+.venv/bin/python run.py \
+  --image testdata/shapes_text.png \
+  --out outputs/shapes \
+  --backend torch
+
+# Chart
+.venv/bin/python run.py \
+  --image testdata/bar_chart.png \
+  --out outputs/chart \
+  --backend torch
+
+# Natural photo: the upstream recommendation is 0.5–0.8
+.venv/bin/python run.py \
+  --image testdata/photo.jpg \
+  --out outputs/photo \
+  --backend torch \
+  --temperature 0.6
+
+# 16 GB / low-memory profile
+.venv/bin/python run.py \
+  --image testdata/bar_chart.png \
+  --out outputs/lowmem \
+  --backend torch \
+  --profile low-mem
+```
+
+### MLX
+
+```bash
+.venv-mlx/bin/python run.py \
+  --image testdata/bar_chart.png \
+  --out outputs/mlx-chart \
+  --backend mlx
+```
+
+With `--backend auto`, the CLI chooses MLX when the **current** Python environment has a usable MLX install, otherwise PyTorch. In practice, `.venv` resolves to torch and `.venv-mlx` resolves to MLX.
+
+`run_mps.py` remains as a compatibility entry point and is equivalent to `run.py --device mps`.
+
+### Output files
+
+Every run writes:
+
+| File | Contents |
+| --- | --- |
+| `output.svg` | The extracted, XML-valid SVG |
+| `raw.txt` | Raw model output, including any text outside `<svg>` |
+| `stats.json` | Backend, timings, token counts, SVG statistics, memory data |
+| `input_prepared.png` | The letterboxed 2048 × 2048 input actually sent to the model |
+
+Use `render_compare.py` to render the SVG with Chrome and create a side-by-side PNG. This is optional and is not needed for inference.
+
+## Runtime modes
+
+### Backends
+
+| `--backend` | Environment | Device | Status |
+| --- | --- | --- | --- |
+| `auto` | Either | Picks MLX if importable, otherwise torch | Verified |
+| `torch` | `.venv` | CUDA, MPS, or CPU | MPS verified; CUDA unverified |
+| `mlx` | `.venv-mlx` | Apple GPU | Verified |
+
+### PyTorch device policy
+
+| `--device` | dtype (`auto`) | autocast | attention (`auto`) | Status |
+| --- | --- | --- | --- | --- |
+| `cuda` | bf16 | enabled | eager | Wired, not tested here |
+| `mps` | bf16 | **disabled** | eager | Verified |
+| `cpu` | fp32 | disabled | eager | Very slow; needs `--allow-slow` |
+
+`--attention` also accepts `sdpa` and `flash_attention_2`. `flash_attention_2` is CUDA-only and requires the `flash-attn` package.
+
+### Profiles
+
+| `--profile` | Input size | `max_new_tokens` | Intended use |
+| --- | ---: | ---: | --- |
+| `default` | 2048 | 30000 | Official-quality setting |
+| `low-mem` | 1024 | 8192 | 16 GB machines and small-memory experiments |
+| `compat` | 2048 | 30000 | Forces eager attention and disables autocast |
+
+`low-mem` reduces memory use but can degrade text and fine geometry. For quality-sensitive output, keep `default`.
+
+Explicit overrides are available for `--dtype bf16|fp16|fp32`, `--attention eager|sdpa|flash_attention_2`, `--size`, and `--max-new-tokens`.
+
+## Serving
+
+### Start the service
+
+For the torch backend, install the service dependencies once:
+
+```bash
 uv pip install --python .venv/bin/python -r requirements-serve.txt
+```
+
+Start a local server:
+
+```bash
+# PyTorch / MPS
 .venv/bin/python serve.py --host 127.0.0.1 --port 8000 --backend torch
 
-# MLX 服务（独立环境）
-./setup_mlx.sh
+# MLX
 .venv-mlx/bin/python serve.py --host 127.0.0.1 --port 8001 --backend mlx
-
-# 浏览器打开 http://127.0.0.1:8000/（含上传与流式预览）
-# API 文档 http://127.0.0.1:8000/docs
 ```
 
+Open `http://127.0.0.1:8000/` for the upload and streaming UI, or `http://127.0.0.1:8000/docs` for the generated API documentation.
+
+### Endpoints
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/healthz` | Liveness and model-load status |
+| `GET` | `/v1/backend` | Backend description and endpoint list |
+| `POST` | `/v1/svg` | Upload an image; return JSON with the SVG and stats |
+| `POST` | `/v1/svg/stream` | Upload an image; stream `start`, `token`, and `done` events over SSE |
+| `GET` | `/` | Browser UI |
+| `GET` | `/docs` | FastAPI OpenAPI UI |
+
+### Request examples
+
 ```bash
-# 完整 SVG
-curl -F "file=@testdata/bar_chart.png" -F "max_new_tokens=2000" \
+# Complete SVG as JSON
+curl -F "file=@testdata/bar_chart.png" \
+  -F "max_new_tokens=2000" \
   http://127.0.0.1:8000/v1/svg
 
-# SSE：start -> token* -> done | error
-curl -N -F "file=@testdata/bar_chart.png" -F "max_new_tokens=2000" \
+# SSE stream
+curl -N -F "file=@testdata/bar_chart.png" \
+  -F "max_new_tokens=2000" \
   http://127.0.0.1:8000/v1/svg/stream
 ```
 
-- 端点：`/healthz`、`/v1/backend`、`/v1/svg`、`/v1/svg/stream`
-- 默认绑定 `127.0.0.1`；单模型单请求串行，避免 MPS 并发内存问题
-- 可选 `--api-key` / `SVG_API_KEY`，通过 `X-API-Key` 校验
+The SSE stream emits `start`, zero or more `token` events, then `done` or `error`. Keep-alive comments may be inserted while the model is computing.
 
-## MLX
+Operational defaults:
 
-MLX 已产品化：正式入口是 `mlx_engine.py`，CLI 用 `run.py --backend mlx`，服务用 `serve.py --backend mlx`；`debug/mlx_spike.py` 保留为诊断脚本。安装：
+- The server binds to `127.0.0.1` and handles one request at a time. This avoids concurrent MPS/MLX memory pressure.
+- Uploads are limited to 25 MB by default (`--max-upload-mb`).
+- Set `--api-key` or `SVG_API_KEY` to require an `X-API-Key` header.
+
+## Benchmark and measured quality
+
+### Run the benchmark
 
 ```bash
-./setup_mlx.sh
+# Quality metrics and rendering require Playwright + Chrome
+uv pip install --python .venv/bin/python -r requirements-bench.txt
+
+# Fast subset on the torch backend
+.venv/bin/python bench.py \
+  --backend torch \
+  --manifest benchmark/manifest.json \
+  --out outputs/bench \
+  --limit 2 \
+  --eval
+
+# Full suite on MLX
+.venv-mlx/bin/python bench.py \
+  --backend mlx \
+  --manifest benchmark/manifest.json \
+  --out outputs/bench-mlx \
+  --eval
 ```
 
-`mlx-vlm 0.3.5` 的 DeepSeek-OCR 实现与 Unlimited-SVG 架构、权重键匹配，同一张图的实测：
+Results are written to `<out>/<name>/`, with `summary.json` and `report.md` at the top level.
 
-| | MPS | MLX |
-| --- | ---: | ---: |
-| TTFT | 4.6s | 4.87s |
-| 解码 | 47.4 tok/s | **130.0 tok/s** |
-| 端到端 | 14.2s | **8.6s** |
-| 运行峰值 | 14.16GB | **13.19GB** |
-| SSIM（shapes / chart / photo） | 0.819 / 0.847 / 0.230 | **0.818 / 0.898 / 0.228** |
-| 文字命中 | 1.000 | **1.000** |
+To compare against the recorded M4 Pro baseline:
 
-MLX 解码约为 MPS 的 2.8 倍，运行峰值更低；修复视觉分支、cache、SAM relative-position 和 CLIP position embedding 四处差异后，结构化图的端到端质量与 MPS 持平或更好。CLIP 最终层仍有 bf16 数值残差，详见 [docs/MLX-SPIKE.md](./docs/MLX-SPIKE.md)。
+```bash
+.venv/bin/python bench.py \
+  --out outputs/bench-new \
+  --eval \
+  --baseline benchmark/baselines/m4pro-24gb.json \
+  --fail-on-regression
+```
 
-## 移动端
+A run fails the regression gate when the SVG is missing/invalid, SSIM drops by more than 0.02, or text hit rate drops by more than 0.05. Timing changes are reported but do not fail the run.
 
-评估结论：**iPad（16GB）优先用 MLX Swift 试点；iPhone 8GB 只做 low-mem R&D；Android 暂缓**。详见 [docs/MOBILE.md](./docs/MOBILE.md)。
+### Metrics
 
-## Backend 与 Profile
+| Metric | Meaning |
+| --- | --- |
+| `ssim` | Windowed grayscale SSIM on the content box; padding is excluded |
+| `edge_score` | Edge-magnitude correlation; reflects geometry and layout |
+| `color_score` | Mean-color closeness plus per-channel histogram intersection |
+| `text_score` | Fraction of `expected_text` strings found in SVG `<text>` elements |
+| `ttft_seconds` | Vision encoding plus prefill time to the first token |
+| `generated_tokens` | Number of decoded tokens |
+| `infer_seconds` | End-to-end inference time |
 
-| backend | 运行环境 | 说明 |
-| --- | --- | --- |
-| `torch` | `.venv` | MPS / CUDA / CPU，默认 |
-| `mlx` | `.venv-mlx` | Apple GPU，BF16，需 `setup_mlx.sh` |
+See [benchmark/README.md](./benchmark/README.md) for manifest format and baseline details.
 
-`--backend auto` 会根据当前环境是否安装 MLX 自动选择；两个环境的依赖不同，不能混用。
+### Representative results
 
-| device | dtype（auto） | autocast | attention（auto） | 状态 |
-| --- | --- | --- | --- | --- |
-| `cuda` | bf16 | 开启 | eager | 配置就绪，未在本机实测 |
-| `mps` | bf16 | **关闭** | eager | 已验证 |
-| `cpu` | fp32 | 关闭 | eager | 极慢，需 `--allow-slow` |
+Measured on the verified M4 Pro / 24 GB machine. Timings vary with thermal state, disk pressure, and first-run Metal kernel compilation; quality metrics are more stable for greedy decoding.
 
-| profile | 输入尺寸 | max_new_tokens | 说明 |
-| --- | --- | --- | --- |
-| `default` | 2048 | 30000 | 官方推荐设置 |
-| `low-mem` | 1024 | 8192 | 降低视觉/解码内存；实测 SSIM 下降 0.07–0.13，文字可能丢失 |
-| `compat` | 2048 | 30000 | 强制 eager + 关闭 autocast |
+| Case | MPS SSIM / text | MLX SSIM / text | MPS time | MLX time |
+| --- | ---: | ---: | ---: | ---: |
+| `shapes_text` | 0.819 / 1.000 | 0.809 / 1.000 | 14.2 s | 8.1 s |
+| `bar_chart` | 0.847 / 1.000 | **0.903 / 1.000** | 17.0 s | 6.5 s |
+| `photo` | 0.230 / — | **0.243 / —** | 408.6 s | 142.1 s |
 
-可显式覆盖：`--dtype bf16|fp16|fp32`、`--attention eager|sdpa|flash_attention_2`、`--size`、`--max-new-tokens`。
+For the two structured cases, decode throughput is roughly 45–47 tok/s on MPS and 133–146 tok/s on MLX; the photo case is slower. Peak runtime memory is about 14.16 GB on MPS and 13.19 GB on MLX; the transient load peak is about 18.6 GB because the model is initialized before the original weight buffer is released.
 
-## 测试
+### MLX parity
+
+After five `mlx-vlm` fixes, the MLX visual path is numerically close to the PyTorch reference on the same prepared image and prompt:
+
+| Stage | Cosine similarity |
+| --- | ---: |
+| SAM output | 0.99993 |
+| CLIP embeddings | 0.99994 |
+| CLIP final layer | 0.9964 |
+| Projector | 0.9969 |
+| First-step logits | 0.9977 |
+| First-step top-5 overlap | 5/5 |
+
+The remaining difference is bf16 accumulation across 24 CLIP layers, not a structural mismatch: when a PyTorch layer output is fed into the corresponding MLX layer in isolation, every layer scores at least 0.9994. Details and reproduction commands are in [docs/MLX-SPIKE.md](./docs/MLX-SPIKE.md).
+
+## Mobile
+
+The practical target is an **M-series iPad with 16 GB** using MLX Swift and a 4-bit model. An 8 GB iPhone is only suitable for `low-mem` research, and Android is deferred because there is no MLX path and the custom SAM + CLIP vision tower is poorly supported by existing GGUF/ONNX stacks.
+
+See [docs/MOBILE.md](./docs/MOBILE.md) for memory estimates, KV-cache sizing, and the recommended validation order.
+
+## Testing
 
 ```bash
 uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python -m pytest
 ```
 
-覆盖 backend 解析策略、补丁幂等性、SVG 提取/合法性与服务接口；不加载 6.7GB 权重。
+The tests cover backend selection, patch idempotency, profile resolution, SVG extraction/validation, evaluation metrics, and the HTTP service. They do **not** load the 6.67 GB checkpoint. CI runs the unit suite on Ubuntu CPU.
 
-## Benchmark / 评测
+## Project layout
 
-```bash
-# 渲染与质量指标依赖（Playwright + 系统 Chrome）
-uv pip install --python .venv/bin/python -r requirements-bench.txt
-
-# 快速子集：耗时 + SVG 结构 + SSIM/边缘/颜色/文字
-.venv/bin/python bench.py --manifest benchmark/manifest.json \
-  --out outputs/bench --limit 2 --eval
-
-# baseline 回归对比
-.venv/bin/python bench.py --out outputs/bench_new --eval \
-  --baseline benchmark/baselines/m4pro-24gb.json --fail-on-regression
-```
-
-结果写入 `outputs/bench/<name>/`，汇总在 `outputs/bench/summary.json`，Markdown 报告在 `outputs/bench/report.md`。
-
-指标：
-
-- `ssim`：内容区域灰度 SSIM（去掉灰边）
-- `edge_score`：边缘相关性，反映几何/布局
-- `color_score`：均值色 + 直方图相似度
-- `text_score`：manifest 中 `expected_text` 在 SVG `<text>` 中的命中率
-- `ttft_seconds` / `generated_tokens` / `infer_seconds`
-
-详见 [benchmark/README.md](./benchmark/README.md)。
-
-## 关键注意
-
-1. **MPS 下不要开启 bf16 autocast**。开启时模型 12 个 token 就提前 EOS；backend 已按设备策略强制关闭。
-2. 模型 checkpoint 的 safetensors 没有 metadata，需走全量 `state_dict` 加载；加载后必须释放，否则多占 6.7GB 并触发 swap。
-3. CUDA / ROCm / XPU 的路径已写进 backend 配置，但本机无对应硬件，**未验证**；官方仅支持 x86-64 Linux + NVIDIA。
-4. 默认输入 2048×2048（补灰边、不切 tile）；`low-mem` 使用 1024。单图单进程。
-5. torch 与 MLX 使用不同虚拟环境：`.venv` / `.venv-mlx`，不要混装；服务默认单请求串行。
-
-## 目录
-
-| 路径 | 说明 |
+| Area | Paths |
 | --- | --- |
-| `REPORT-v1.md` | 首次 MPS 评估与实测数据 |
-| `setup.sh` | 一键部署 |
-| `patch_model.py` | CUDA → 设备无关补丁 |
-| `backend.py` | 设备/精度/autocast/attention 策略 |
-| `engine.py` | 模型加载与单图推理 |
-| `svg_utils.py` | SVG 提取与结构统计 |
-| `run.py` | 统一 CLI（`--backend auto|torch|mlx`） |
-| `run_mps.py` | MPS 兼容入口 |
-| `mlx_engine.py` | MLX 正式 backend |
-| `profiles.py` | 共享 profile 配置 |
-| `setup_mlx.sh` | MLX 环境 + 服务/评测依赖安装 |
-| `serve.py` | FastAPI + SSE 服务 |
-| `web/` | 本地上传/流式预览页面 |
-| `requirements-serve.txt` | 服务依赖 |
-| `mlx_patch.py` | mlx-vlm 0.3.5 适配补丁 |
-| `requirements-mlx.txt` | MLX 依赖参考（推荐用 setup_mlx.sh） |
-| `bench.py` | manifest benchmark + baseline 回归 |
-| `eval_metrics.py` | 渲染、SSIM/边缘/颜色/文字指标 |
-| `requirements-bench.txt` | benchmark 评测依赖 |
-| `tests/` | 无权重单测 |
-| `benchmark/` | manifest 与评测说明 |
-| `docs/` | backend、MLX、移动端说明 |
-| `render_compare.py` | SVG 渲染与并排对比 |
-| `model/` | 权重 + 已打补丁代码（本地生成，不提交） |
-| `model_code/` | 官方原始代码（setup 下载，不提交） |
-| `repo/` | 官方仓库克隆（本地参考，不提交） |
-| `testdata/` | 测试图 |
-| `outputs/` | 推理结果与对比图 |
-| `debug/` | 诊断脚本、MLX spike 与实验日志 |
+| Entry points | [`run.py`](./run.py), [`run_mps.py`](./run_mps.py), [`serve.py`](./serve.py) |
+| Torch runtime | [`engine.py`](./engine.py), [`backend.py`](./backend.py), [`profiles.py`](./profiles.py), [`patch_model.py`](./patch_model.py) |
+| MLX runtime | [`mlx_engine.py`](./mlx_engine.py), [`mlx_patch.py`](./mlx_patch.py) |
+| SVG utilities | [`svg_utils.py`](./svg_utils.py) |
+| Service UI | [`web/index.html`](./web/index.html) |
+| Evaluation | [`bench.py`](./bench.py), [`eval_metrics.py`](./eval_metrics.py), [`benchmark/`](./benchmark/) |
+| Tests | [`tests/`](./tests/) |
+| Documentation | [`README.md`](./README.md), [`README.zh-CN.md`](./README.zh-CN.md), [`docs/`](./docs/), [`REPORT-v1.md`](./REPORT-v1.md) |
+| Test images | [`testdata/`](./testdata/) |
+| Local-only artifacts | `model/`, `model_code/`, `repo/`, `outputs/`, `runs/` (not committed) |
+
+## Limitations and operational notes
+
+1. **Do not enable bf16 autocast on MPS.** It causes early EOS after about 12 tokens. The backend disables it automatically.
+2. **The checkpoint has no safetensors metadata.** The loader falls back to a full `state_dict`; it releases that buffer and runs garbage collection immediately to avoid an extra 6.7 GB of memory use and swap pressure.
+3. **CUDA is not verified here.** The device policy exists, but this repository was validated on Apple Silicon only. ROCm and XPU are not implemented.
+4. **The model is BF16-only.** Quantization, KV-cache limits, and mobile runtimes are future work.
+5. **One request at a time.** The service serializes inference; there is no batching or multi-tenant queue.
+6. **`trust_remote_code=True`.** The model definition is Python code from the upstream checkpoint. Review and pin the upstream revision if this matters for your deployment.
+7. **Photos are stylized reconstructions.** Use `--temperature 0.5–0.8` for natural images; keep greedy decoding for charts and text.
+8. **`low-mem` is a trade-off.** It is useful on 16 GB machines, but text and small details can disappear.
+
+## Documentation
+
+Detailed design notes are currently written in Chinese:
+
+| Document | Contents |
+| --- | --- |
+| [REPORT-v1.md](./REPORT-v1.md) | First MPS deployment and measurement report |
+| [docs/BACKENDS.md](./docs/BACKENDS.md) | Torch backend policy and how to add a device |
+| [docs/MLX-SPIKE.md](./docs/MLX-SPIKE.md) | MLX architecture mapping, patches, and parity results |
+| [docs/MOBILE.md](./docs/MOBILE.md) | iPad/iPhone/Android feasibility and resource estimates |
+| [benchmark/README.md](./benchmark/README.md) | Benchmark manifest, metrics, and baselines |
+
+## License and attribution
+
+This repository is MIT-licensed; see [LICENSE](./LICENSE) and [NOTICE](./NOTICE).
+
+- Upstream code: [baidu/Unlimited-SVG](https://github.com/baidu/Unlimited-SVG), pinned at `7dca319d1a34bf09476d76dbb88163508fcc9793`.
+- Official weights: [Hugging Face](https://huggingface.co/baidu/Unlimited-SVG) / [ModelScope](https://modelscope.cn/models/baidu/Unlimited-SVG).
+- The portable adaptations are unofficial and are not endorsed by Baidu.
