@@ -8,7 +8,7 @@ Unofficial cross-platform runtime for [baidu/Unlimited-SVG](https://github.com/b
 
 - 本机：Apple M4 Pro / 24GB / macOS 27.2.1
 - 模型：3.34B MoE，BF16 权重 6.67GB
-- 状态：可用；峰值显存 14.17GB，解码 29–52 token/s
+- MPS 可用；MLX spike 解码 121.7 tok/s；FastAPI + SSE 服务已实现
 - 首次 MPS 验证记录见 [REPORT-v1.md](./REPORT-v1.md)；backend 设计见 [docs/BACKENDS.md](./docs/BACKENDS.md)
 
 > 发布仓库不包含 6.7GB 权重、官方代码克隆和运行缓存；`setup.sh` 会自动下载并校验。
@@ -41,6 +41,46 @@ cd unlimited-svg-portable
 ```bash
 python render_compare.py
 ```
+
+## 服务化
+
+```bash
+uv pip install --python .venv/bin/python -r requirements-serve.txt
+.venv/bin/python serve.py --host 127.0.0.1 --port 8000
+# 浏览器打开 http://127.0.0.1:8000/（含上传与流式预览）
+# API 文档 http://127.0.0.1:8000/docs
+```
+
+```bash
+# 完整 SVG
+curl -F "file=@testdata/bar_chart.png" -F "max_new_tokens=2000" \
+  http://127.0.0.1:8000/v1/svg
+
+# SSE：start -> token* -> done | error
+curl -N -F "file=@testdata/bar_chart.png" -F "max_new_tokens=2000" \
+  http://127.0.0.1:8000/v1/svg/stream
+```
+
+- 端点：`/healthz`、`/v1/backend`、`/v1/svg`、`/v1/svg/stream`
+- 默认绑定 `127.0.0.1`；单模型单请求串行，避免 MPS 并发内存问题
+- 可选 `--api-key` / `SVG_API_KEY`，通过 `X-API-Key` 校验
+
+## MLX Spike
+
+`mlx-vlm 0.3.5` 的 DeepSeek-OCR 实现与 Unlimited-SVG 架构、权重键匹配，已跑通同一张图：
+
+| | MPS | MLX |
+| --- | ---: | ---: |
+| TTFT | 4.6s | 5.7s |
+| 解码 | 47.4 tok/s | **121.7 tok/s** |
+| 端到端 | 14.2s | **9.5s** |
+| 运行峰值 | 14.16GB | **13.19GB** |
+
+MLX 解码约为 MPS 的 2.6 倍，但本次输出把 `SVG TEST 2026` 识别成 `SVG TESTS 2026`，SSIM 0.723 vs 0.819；生产化前需做特征/logits 对齐。详见 [docs/MLX-SPIKE.md](./docs/MLX-SPIKE.md)。
+
+## 移动端
+
+评估结论：**iPad（16GB）优先用 MLX Swift 试点；iPhone 8GB 只做 low-mem R&D；Android 暂缓**。详见 [docs/MOBILE.md](./docs/MOBILE.md)。
 
 ## Backend 与 Profile
 
@@ -113,16 +153,21 @@ uv pip install --python .venv/bin/python -r requirements-bench.txt
 | `svg_utils.py` | SVG 提取与结构统计 |
 | `run.py` | 统一 CLI |
 | `run_mps.py` | MPS 兼容入口 |
+| `serve.py` | FastAPI + SSE 服务 |
+| `web/` | 本地上传/流式预览页面 |
+| `requirements-serve.txt` | 服务依赖 |
+| `mlx_patch.py` | mlx-vlm 0.3.5 适配补丁 |
+| `requirements-mlx.txt` | MLX spike 依赖 |
 | `bench.py` | manifest benchmark + baseline 回归 |
 | `eval_metrics.py` | 渲染、SSIM/边缘/颜色/文字指标 |
 | `requirements-bench.txt` | benchmark 评测依赖 |
 | `tests/` | 无权重单测 |
 | `benchmark/` | manifest 与评测说明 |
-| `docs/` | backend 设计说明 |
+| `docs/` | backend、MLX、移动端说明 |
 | `render_compare.py` | SVG 渲染与并排对比 |
 | `model/` | 权重 + 已打补丁代码（本地生成，不提交） |
 | `model_code/` | 官方原始代码（setup 下载，不提交） |
 | `repo/` | 官方仓库克隆（本地参考，不提交） |
 | `testdata/` | 测试图 |
 | `outputs/` | 推理结果与对比图 |
-| `debug/` | 诊断脚本与实验日志 |
+| `debug/` | 诊断脚本、MLX spike 与实验日志 |

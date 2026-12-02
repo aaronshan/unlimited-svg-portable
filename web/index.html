@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Unlimited-SVG Portable</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f7f9;
+      --card: #ffffff;
+      --text: #16181d;
+      --muted: #5c6472;
+      --line: #dfe3ea;
+      --accent: #2f5bea;
+      --danger: #b42318;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+    }
+    main { max-width: 1120px; margin: 0 auto; padding: 32px 20px 48px; }
+    h1 { margin: 0 0 4px; font-size: 26px; letter-spacing: -0.01em; }
+    h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
+    .sub { margin: 0 0 24px; color: var(--muted); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 14px; }
+    label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 13px; }
+    input[type="number"], select {
+      height: 34px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px;
+      background: #fff; color: var(--text); font: inherit;
+    }
+    input[type="file"] { font: inherit; }
+    .actions { display: flex; gap: 10px; margin-top: 16px; }
+    button {
+      height: 36px; padding: 0 16px; border-radius: 6px; border: 1px solid var(--accent);
+      background: var(--accent); color: #fff; font: inherit; cursor: pointer;
+    }
+    button.secondary { background: #fff; color: var(--accent); }
+    button:disabled { opacity: .45; cursor: default; }
+    #status { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+    #status.error { color: var(--danger); }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    #preview {
+      width: 100%; aspect-ratio: 1 / 1; object-fit: contain;
+      border: 1px dashed var(--line); border-radius: 8px; background: #fff;
+    }
+    pre {
+      margin: 0; padding: 12px; min-height: 160px; max-height: 520px; overflow: auto;
+      background: #0f1115; color: #d7dce5; border-radius: 8px;
+      font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap;
+      word-break: break-word;
+    }
+    details summary { cursor: pointer; color: var(--muted); }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Unlimited-SVG Portable</h1>
+  <p class="sub">图片转 SVG · 本地 MPS / CUDA 服务 · 支持完整返回与 SSE 流式输出</p>
+
+  <section class="card">
+    <input id="file" type="file" accept="image/*">
+    <div class="row">
+      <label>Temperature
+        <input id="temperature" type="number" min="0" max="2" step="0.1" value="0">
+      </label>
+      <label>Max tokens
+        <input id="max-tokens" type="number" min="1" max="30000" value="30000">
+      </label>
+      <label>Input size
+        <select id="size">
+          <option value="">default</option>
+          <option value="1024">1024</option>
+          <option value="2048">2048</option>
+        </select>
+      </label>
+    </div>
+    <div class="actions">
+      <button id="generate">生成 SVG</button>
+      <button id="stream" class="secondary">流式生成</button>
+    </div>
+    <p id="status">就绪</p>
+  </section>
+
+  <section class="grid">
+    <div class="card">
+      <h2>SVG 预览</h2>
+      <img id="preview" alt="SVG preview">
+    </div>
+    <div class="card">
+      <h2>流式输出</h2>
+      <pre id="raw"></pre>
+    </div>
+  </section>
+
+  <details class="card">
+    <summary>统计信息</summary>
+    <pre id="stats"></pre>
+  </details>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let previewUrl = null;
+
+function setStatus(text, error = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("error", error);
+}
+
+function setBusy(busy) {
+  $("generate").disabled = busy;
+  $("stream").disabled = busy;
+}
+
+function buildForm() {
+  const file = $("file").files[0];
+  if (!file) throw new Error("请选择一张图片");
+  const form = new FormData();
+  form.append("file", file);
+  form.append("temperature", $("temperature").value || "0");
+  const maxTokens = $("max-tokens").value;
+  if (maxTokens) form.append("max_new_tokens", maxTokens);
+  const size = $("size").value;
+  if (size) form.append("size", size);
+  return form;
+}
+
+function renderSvg(svg) {
+  if (!svg) return;
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+  $("preview").src = previewUrl;
+}
+
+function renderStats(stats) {
+  $("stats").textContent = stats ? JSON.stringify(stats, null, 2) : "";
+}
+
+async function generate() {
+  setBusy(true);
+  setStatus("生成中...");
+  $("raw").textContent = "";
+  renderStats(null);
+  try {
+    const response = await fetch("/v1/svg", { method: "POST", body: buildForm() });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || data.detail || "请求失败");
+    renderSvg(data.svg);
+    renderStats(data.stats);
+    setStatus(`完成 · ${data.stats.infer_seconds}s · ${data.stats.svg_kb}KB`);
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+function handleSseChunk(chunk) {
+  let event = "message";
+  let data = "";
+  for (const line of chunk.split("\n")) {
+    if (line.startsWith("event: ")) event = line.slice(7).trim();
+    else if (line.startsWith("data: ")) data += line.slice(6);
+  }
+  if (!data) return;
+  const payload = JSON.parse(data);
+  if (event === "token") {
+    $("raw").textContent += payload.text || "";
+    $("raw").scrollTop = $("raw").scrollHeight;
+  } else if (event === "done") {
+    renderSvg(payload.svg);
+    renderStats(payload.stats);
+    setStatus(`完成 · ${payload.stats.infer_seconds}s · ${payload.stats.svg_kb}KB`);
+  } else if (event === "error") {
+    setStatus(payload.error || "流式生成失败", true);
+  }
+}
+
+async function stream() {
+  setBusy(true);
+  setStatus("流式生成中...");
+  $("raw").textContent = "";
+  renderStats(null);
+  try {
+    const response = await fetch("/v1/svg/stream", { method: "POST", body: buildForm() });
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.error || data.detail || "请求失败");
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let index;
+      while ((index = buffer.indexOf("\n\n")) >= 0) {
+        const chunk = buffer.slice(0, index);
+        buffer = buffer.slice(index + 2);
+        if (chunk.trim()) handleSseChunk(chunk);
+      }
+    }
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+$("generate").addEventListener("click", generate);
+$("stream").addEventListener("click", stream);
+</script>
+</body>
+</html>

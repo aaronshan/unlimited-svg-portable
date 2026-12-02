@@ -121,6 +121,7 @@ def run_image(
     size: int | None = None,
     max_new_tokens: int | None = None,
     progress_every: int = 200,
+    streamer=None,
     load_seconds: float | None = None,
 ) -> dict:
     """Run one image and return a stats dict. Writes raw.txt/output.svg/stats.json."""
@@ -150,6 +151,8 @@ def run_image(
         )
         if temperature > 0:
             kwargs["temperature"] = temperature
+        if streamer is not None:
+            kwargs["streamer"] = streamer
         out = original_generate(*args, **kwargs)
         if torch.is_tensor(out) and args:
             gen_info["generated_tokens"] = int(out.shape[1] - args[0].shape[1])

@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 .venv/
+/.venv-mlx/
 .uv-cache/
 
 # Model weights and downloaded official files
@@ -14,11 +15,15 @@ __pycache__/
 # Upstream reference clone
 /repo/
 
+# Service work dir
+/runs/
+
 # Debug artifacts (only keep the autocast evidence)
 *.log
 /debug/*
 !/debug/debug_gen.py
 !/debug/debug_matrix.py
+!/debug/mlx_spike.py
 !/debug/logs/
 /debug/logs/*
 !/debug/logs/log_mps_bf16.log
