@@ -2,16 +2,23 @@
   {
     "name": "shapes_text",
     "image": "testdata/shapes_text.png",
-    "temperature": 0.0
+    "temperature": 0.0,
+    "expected_text": ["SVG TEST 2026", "shapes + text"]
   },
   {
     "name": "bar_chart",
     "image": "testdata/bar_chart.png",
-    "temperature": 0.0
+    "temperature": 0.0,
+    "expected_text": [
+      "Quarterly Revenue (M USD)",
+      "Q1", "Q2", "Q3", "Q4", "Q5",
+      "120", "210", "165", "290", "240"
+    ]
   },
   {
     "name": "photo",
     "image": "testdata/photo.jpg",
-    "temperature": 0.6
+    "temperature": 0.6,
+    "expected_text": []
   }
 ]

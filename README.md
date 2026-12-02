@@ -53,7 +53,7 @@ python render_compare.py
 | profile | 输入尺寸 | max_new_tokens | 说明 |
 | --- | --- | --- | --- |
 | `default` | 2048 | 30000 | 官方推荐设置 |
-| `low-mem` | 1024 | 8192 | 降低视觉/解码内存，质量可能下降 |
+| `low-mem` | 1024 | 8192 | 降低视觉/解码内存；实测 SSIM 下降 0.07–0.13，文字可能丢失 |
 | `compat` | 2048 | 30000 | 强制 eager + 关闭 autocast |
 
 可显式覆盖：`--dtype bf16|fp16|fp32`、`--attention eager|sdpa|flash_attention_2`、`--size`、`--max-new-tokens`。
@@ -67,14 +67,32 @@ uv pip install --python .venv/bin/python -r requirements-dev.txt
 
 覆盖 backend 解析策略、补丁幂等性、SVG 提取/合法性；不加载 6.7GB 权重。
 
-## Benchmark
+## Benchmark / 评测
 
 ```bash
-# 先跑前两张，避免照片长序列耗时
-.venv/bin/python bench.py --manifest benchmark/manifest.json --out outputs/bench --limit 2
+# 渲染与质量指标依赖（Playwright + 系统 Chrome）
+uv pip install --python .venv/bin/python -r requirements-bench.txt
+
+# 快速子集：耗时 + SVG 结构 + SSIM/边缘/颜色/文字
+.venv/bin/python bench.py --manifest benchmark/manifest.json \
+  --out outputs/bench --limit 2 --eval
+
+# baseline 回归对比
+.venv/bin/python bench.py --out outputs/bench_new --eval \
+  --baseline benchmark/baselines/m4pro-24gb.json --fail-on-regression
 ```
 
-结果写入 `outputs/bench/<name>/`，汇总在 `outputs/bench/summary.json`，包含耗时、TTFT、生成 token 数、SVG 体积与元素数。
+结果写入 `outputs/bench/<name>/`，汇总在 `outputs/bench/summary.json`，Markdown 报告在 `outputs/bench/report.md`。
+
+指标：
+
+- `ssim`：内容区域灰度 SSIM（去掉灰边）
+- `edge_score`：边缘相关性，反映几何/布局
+- `color_score`：均值色 + 直方图相似度
+- `text_score`：manifest 中 `expected_text` 在 SVG `<text>` 中的命中率
+- `ttft_seconds` / `generated_tokens` / `infer_seconds`
+
+详见 [benchmark/README.md](./benchmark/README.md)。
 
 ## 关键注意
 
@@ -95,9 +113,11 @@ uv pip install --python .venv/bin/python -r requirements-dev.txt
 | `svg_utils.py` | SVG 提取与结构统计 |
 | `run.py` | 统一 CLI |
 | `run_mps.py` | MPS 兼容入口 |
-| `bench.py` | manifest benchmark |
+| `bench.py` | manifest benchmark + baseline 回归 |
+| `eval_metrics.py` | 渲染、SSIM/边缘/颜色/文字指标 |
+| `requirements-bench.txt` | benchmark 评测依赖 |
 | `tests/` | 无权重单测 |
-| `benchmark/` | benchmark manifest |
+| `benchmark/` | manifest 与评测说明 |
 | `docs/` | backend 设计说明 |
 | `render_compare.py` | SVG 渲染与并排对比 |
 | `model/` | 权重 + 已打补丁代码（本地生成，不提交） |

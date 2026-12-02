@@ -1,0 +1,83 @@
+{
+  "backend": "device=mps dtype=bfloat16 attention=eager autocast=False profile=low-mem size=1024 max_new_tokens=8192",
+  "load_seconds": 13.84,
+  "manifest": "benchmark/manifest.json",
+  "eval": true,
+  "rows": [
+    {
+      "name": "shapes_text",
+      "image": "testdata/shapes_text.png",
+      "temperature": 0.0,
+      "infer_seconds": 11.72,
+      "ttft_seconds": 1.62,
+      "generated_tokens": 461,
+      "raw_chars": 1192,
+      "svg_ok": true,
+      "svg_kb": 1.2,
+      "svg_elements": 16,
+      "error": null,
+      "render_ok": true,
+      "ssim": 0.692,
+      "edge_score": 0.4023,
+      "color_score": 0.9695,
+      "text_score": 0.5,
+      "delta": {
+        "infer_seconds": -10.88,
+        "svg_kb": 0.0,
+        "ssim": -0.1267,
+        "edge_score": -0.3178,
+        "color_score": -0.009,
+        "text_score": -0.5
+      }
+    },
+    {
+      "name": "bar_chart",
+      "image": "testdata/bar_chart.png",
+      "temperature": 0.0,
+      "infer_seconds": 14.55,
+      "ttft_seconds": 0.67,
+      "generated_tokens": 616,
+      "raw_chars": 2039,
+      "svg_ok": true,
+      "svg_kb": 2.0,
+      "svg_elements": 34,
+      "error": null,
+      "render_ok": true,
+      "ssim": 0.7792,
+      "edge_score": 0.3677,
+      "color_score": 0.9672,
+      "text_score": 1.0,
+      "delta": {
+        "infer_seconds": -2.48,
+        "svg_kb": 0.0,
+        "ssim": -0.0676,
+        "edge_score": -0.1081,
+        "color_score": -0.0018,
+        "text_score": 0.0
+      }
+    }
+  ],
+  "baseline": "benchmark/baselines/m4pro-24gb.json",
+  "regressions": [
+    {
+      "name": "shapes_text",
+      "reason": "SSIM drop -0.127"
+    },
+    {
+      "name": "shapes_text",
+      "reason": "text score drop -0.500"
+    },
+    {
+      "name": "bar_chart",
+      "reason": "SSIM drop -0.068"
+    }
+  ],
+  "schema": 1,
+  "host": {
+    "machine": "Apple M4 Pro",
+    "memory_gb": 24,
+    "os": "macOS 27.2.1",
+    "torch": "2.15.0"
+  },
+  "note": "Reference low-mem profile (1024 input, 8192 tokens); quality tradeoff vs default."
+}
