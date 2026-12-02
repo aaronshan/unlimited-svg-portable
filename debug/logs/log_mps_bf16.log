@@ -1,0 +1,19 @@
+./.venv/lib/python3.12/site-packages/torch/jit/_script.py:1491: FutureWarning: `torch.jit.script` is deprecated. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+You are using a model of type deepseek_vl_v2 to instantiate a model of type unlimited_svg. This is not supported for all configurations of models and can yield errors.
+Some weights of UnlimitedSVGForCausalLM were not initialized from the model checkpoint at model and are newly initialized: ['model.vision_model.embeddings.position_ids']
+You should probably TRAIN this model on a down-stream task to be able to use it for predictions and inference.
+[mps_bf16_s2048_t0.0_ac1] loaded 17.8s
+The attention mask and the pad token id were not set. As a consequence, you may observe unexpected behavior. Please pass your input's `attention_mask` to obtain reliable results.
+Setting `pad_token_id` to `eos_token_id`:None for open-end generation.
+The attention mask is not set and cannot be inferred from input because pad token is same as eos token. As a consequence, you may observe unexpected behavior. Please pass your input's `attention_mask` to obtain reliable results.
+The `seen_tokens` attribute is deprecated and will be removed in v4.41. Use the `cache_position` model input instead.
+`get_max_cache()` is deprecated for all Cache classes. Use `get_max_cache_shape()` instead. Calling `get_max_cache()` will raise error from v4.48
+=====================
+BASE:  torch.Size([1, 1024, 1280])
+NO PATCHES
+=====================
+The attention layers in this model are transitioning from computing the RoPE embeddings internally through `position_ids` (2D tensor with the indexes of the tokens), to using externally computed `position_embeddings` (Tuple of tensors, containing cos and sin). In v4.46 `position_ids` will be removed and `position_embeddings` will be mandatory.
+[mps_bf16_s2048_t0.0_ac1] new_tokens=12 last=[79096, 11, 1]
+[mps_bf16_s2048_t0.0_ac1] text='<svg xmlns="http://www.w3.org/2000)<｜end▁of▁sentence｜>'
+[mps_bf16_s2048_t0.0_ac1] seconds=6.9 chars=35 complete_svg=False

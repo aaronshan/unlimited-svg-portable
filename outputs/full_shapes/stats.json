@@ -1,0 +1,18 @@
+{
+  "device": "mps",
+  "size": 2048,
+  "load_seconds": 13.05,
+  "infer_seconds": 24.44,
+  "raw_chars": 1219,
+  "svg_ok": true,
+  "svg_chars": 1219,
+  "svg_elements": 15,
+  "svg_tags": {
+    "g": 6,
+    "path": 6,
+    "text": 2,
+    "svg": 1
+  },
+  "svg_kb": 1.2,
+  "mps_driver_gb": 14.16
+}

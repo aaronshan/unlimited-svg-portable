@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <g id="background">
+    <path fill="#fff" d="M0 128H1024V896H0Z"/>
+  </g>
+  <g id="grid" fill="#ccc">
+    <path d="M120 308H961V309H120Z"/>
+    <path d="M120 468H961V469H120Z"/>
+    <path d="M120 628H961V629H120Z"/>
+  </g>
+  <g id="revenue-bars">
+    <path fill="#2c59e8" d="M180 596H280V788H180Z"/>
+    <path fill="#209d68" d="M340 428H441V788H340Z"/>
+    <path fill="#f7c40e" d="M500 496H601V788H500Z"/>
+    <path fill="#ff642b" d="M660 308H761V788H660Z"/>
+    <path fill="#8b55d4" d="M820 428H921V788H820Z"/>
+  </g>
+  <g id="axes" fill="#333">
+    <path d="M120 248H122V787H961V789H120Z"/>
+  </g>
+  <g id="chart-title" fill="#000" font-family="Arial, Helvetica, sans-serif" font-size="16">
+    <text x="60" y="222" font-size="44" data-ocr="Quarterly Revenue (M USD)">Quarterly Revenue (M USD)</text>
+  </g>
+  <g id="vertical-axis-labels" fill="#666" font-family="Arial, Helvetica, sans-serif" font-size="44" text-anchor="end">
+    <text x="133" y="333" data-ocr="300">300</text>
+    <text x="133" y="493" data-ocr="200">200</text>
+    <text x="133" y="653" data-ocr="100">100</text>
+    <text x="83" y="812" data-ocr="0">0</text>
+  </g>
+  <g id="quarter-labels" fill="#333" font-family="Arial, Helvetica, sans-serif" font-size="44" text-anchor="middle">
+    <text x="230" y="812" data-ocr="Q1">Q1</text>
+    <text x="390" y="812" data-ocr="Q2">Q2</text>
+    <text x="550" y="812" data-ocr="Q3">Q3</text>
+    <text x="710" y="812" data-ocr="Q4">Q4</text>
+    <text x="870" y="812" data-ocr="Q5">Q5</text>
+  </g>
+  <g id="revenue-values" fill="#000" font-family="Arial, Helvetica, sans-serif" font-size="44" text-anchor="middle">
+    <text x="230" y="492" data-ocr="120">120</text>
+    <text x="390" y="460" data-ocr="210">210</text>
+    <text x="550" y="528" data-ocr="165">165</text>
+    <text x="710" y="332" data-ocr="290">290</text>
+    <text x="870" y="407" data-ocr="240">240</text>
+  </g>
+</svg>

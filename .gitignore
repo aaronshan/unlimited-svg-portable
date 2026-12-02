@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.uv-cache/
+
+# Model weights and downloaded official files
+/model/
+/model_code/
+
+# Hugging Face / runtime caches
+/.hf-home/
+
+# Upstream reference clone
+/repo/
+
+# Debug artifacts (only keep the autocast evidence)
+*.log
+/debug/*
+!/debug/debug_gen.py
+!/debug/debug_matrix.py
+!/debug/logs/
+/debug/logs/*
+!/debug/logs/log_mps_bf16.log
+!/debug/logs/log_mps_bf16_noac.log
+
+# Large regenerable intermediates
+/outputs/*/input_prepared.png
+/outputs/*/infer_tmp/
+/outputs/refactor_*/
+/outputs/bench_*/
+/outputs/lowmem/
+/outputs/cpu/
+
+# macOS
+.DS_Store

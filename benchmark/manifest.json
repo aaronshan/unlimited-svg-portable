@@ -1,0 +1,17 @@
+[
+  {
+    "name": "shapes_text",
+    "image": "testdata/shapes_text.png",
+    "temperature": 0.0
+  },
+  {
+    "name": "bar_chart",
+    "image": "testdata/bar_chart.png",
+    "temperature": 0.0
+  },
+  {
+    "name": "photo",
+    "image": "testdata/photo.jpg",
+    "temperature": 0.6
+  }
+]

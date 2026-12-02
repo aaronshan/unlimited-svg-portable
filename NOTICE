@@ -1,0 +1,24 @@
+Unlimited-SVG portable
+======================
+
+This repository is an unofficial portable adaptation of Unlimited-SVG.
+It is not affiliated with, endorsed by, or supported by Baidu.
+
+Upstream code:
+  https://github.com/baidu/Unlimited-SVG
+  commit 7dca319d1a34bf09476d76dbb88163508fcc9793
+
+Upstream model:
+  https://huggingface.co/baidu/Unlimited-SVG
+  revision b639846504cd82058351bd2db65da17c4a848b6c
+  https://modelscope.cn/models/baidu/Unlimited-SVG
+
+Model weights are not redistributed in this repository. setup.sh downloads
+them from the official sources and verifies the safetensors SHA256.
+
+Test assets:
+  testdata/shapes_text.png, testdata/bar_chart.png  - generated for this project
+  testdata/photo.jpg - fetched from Lorem Picsum (https://picsum.photos),
+                       sourced from Unsplash; used for local testing only.
+
+License: MIT. See LICENSE for the full text and copyright notices.

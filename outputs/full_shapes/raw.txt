@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <g id="background">
+    <path fill="#ffffff" d="M0 0H1024V1024H0Z"/>
+  </g>
+  <g id="poster">
+    <path fill="#f7f8fc" stroke="#2d55e5" stroke-width="6" d="M94 62H930C948 62 962 76 962 94V930C962 948 948 962 930 962H94C76 962 62 948 62 930V94C62 76 76 62 94 62Z"/>
+  </g>
+  <g id="circle">
+    <path fill="#ff6b32" d="M421 301C421 376 359 441 282 441 204 441 140 377 140 301 140 223 204 160 282 160 359 160 421 223 421 301Z"/>
+  </g>
+  <g id="rounded-square">
+    <path fill="#2e58e9" d="M562 160H819C843 160 861 179 861 202V410C861 428 845 441 825 441H559C537 441 520 425 520 402V202C520 179 539 160 562 160Z"/>
+  </g>
+  <g id="convergence-symbols">
+    <path fill="#209d68" d="M180 560H421L300 761Z"/>
+    <path fill="#f4c60e" d="M520 560H660L730 700 600 821 460 700Z"/>
+  </g>
+  <g id="labels" fill="#333333" font-family="Arial, Helvetica, sans-serif" font-size="16">
+    <text x="300" y="540" font-size="44" data-ocr="shapes + text">shapes + text</text>
+    <text x="250" y="951" font-size="82" font-weight="700" textLength="625" lengthAdjust="spacingAndGlyphs" data-ocr="SVG TEST 2026">SVG TEST 2026</text>
+  </g>
+</svg>

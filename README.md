@@ -1,0 +1,108 @@
+# unlimited-svg-portable
+
+Unofficial cross-platform runtime for [baidu/Unlimited-SVG](https://github.com/baidu/Unlimited-SVG). Current status: Apple Silicon (MPS) verified; CUDA / ROCm / XPU / quantization / serving are on the roadmap.
+
+## 当前状态
+
+把 [baidu/Unlimited-SVG](https://github.com/baidu/Unlimited-SVG) 从官方 CUDA 环境适配到 macOS MPS，并完成实测验证。
+
+- 本机：Apple M4 Pro / 24GB / macOS 27.2.1
+- 模型：3.34B MoE，BF16 权重 6.67GB
+- 状态：可用；峰值显存 14.17GB，解码 29–52 token/s
+- 首次 MPS 验证记录见 [REPORT-v1.md](./REPORT-v1.md)；backend 设计见 [docs/BACKENDS.md](./docs/BACKENDS.md)
+
+> 发布仓库不包含 6.7GB 权重、官方代码克隆和运行缓存；`setup.sh` 会自动下载并校验。
+
+## 快速开始
+
+```bash
+git clone https://github.com/aaronshan/unlimited-svg-portable.git
+cd unlimited-svg-portable
+
+# 若尚未部署
+./setup.sh
+
+# 图表 / 几何图（贪心，自动选择 cuda > mps > cpu）
+.venv/bin/python run.py --image testdata/bar_chart.png --out outputs/my_run --device auto
+
+# 自然照片（官方建议 0.5–0.8）
+.venv/bin/python run.py --image testdata/photo.jpg --out outputs/my_photo --temperature 0.6
+
+# 低显存档：1024 输入 + 8192 token 上限
+.venv/bin/python run.py --image testdata/bar_chart.png --out outputs/lowmem --profile low-mem
+```
+
+`run_mps.py` 保留为兼容入口，等价于 `run.py --device mps`。
+
+输出：`output.svg`、`raw.txt`、`stats.json`、`input_prepared.png`。
+
+渲染对比（可选，需要 Playwright + Chrome）：
+
+```bash
+python render_compare.py
+```
+
+## Backend 与 Profile
+
+| device | dtype（auto） | autocast | attention（auto） | 状态 |
+| --- | --- | --- | --- | --- |
+| `cuda` | bf16 | 开启 | eager | 配置就绪，未在本机实测 |
+| `mps` | bf16 | **关闭** | eager | 已验证 |
+| `cpu` | fp32 | 关闭 | eager | 极慢，需 `--allow-slow` |
+
+| profile | 输入尺寸 | max_new_tokens | 说明 |
+| --- | --- | --- | --- |
+| `default` | 2048 | 30000 | 官方推荐设置 |
+| `low-mem` | 1024 | 8192 | 降低视觉/解码内存，质量可能下降 |
+| `compat` | 2048 | 30000 | 强制 eager + 关闭 autocast |
+
+可显式覆盖：`--dtype bf16|fp16|fp32`、`--attention eager|sdpa|flash_attention_2`、`--size`、`--max-new-tokens`。
+
+## 测试
+
+```bash
+uv pip install --python .venv/bin/python -r requirements-dev.txt
+.venv/bin/python -m pytest
+```
+
+覆盖 backend 解析策略、补丁幂等性、SVG 提取/合法性；不加载 6.7GB 权重。
+
+## Benchmark
+
+```bash
+# 先跑前两张，避免照片长序列耗时
+.venv/bin/python bench.py --manifest benchmark/manifest.json --out outputs/bench --limit 2
+```
+
+结果写入 `outputs/bench/<name>/`，汇总在 `outputs/bench/summary.json`，包含耗时、TTFT、生成 token 数、SVG 体积与元素数。
+
+## 关键注意
+
+1. **MPS 下不要开启 bf16 autocast**。开启时模型 12 个 token 就提前 EOS；backend 已按设备策略强制关闭。
+2. 模型 checkpoint 的 safetensors 没有 metadata，需走全量 `state_dict` 加载；加载后必须释放，否则多占 6.7GB 并触发 swap。
+3. CUDA / ROCm / XPU 的路径已写进 backend 配置，但本机无对应硬件，**未验证**；官方仅支持 x86-64 Linux + NVIDIA。
+4. 默认输入 2048×2048（补灰边、不切 tile）；`low-mem` 使用 1024。单图单进程。
+
+## 目录
+
+| 路径 | 说明 |
+| --- | --- |
+| `REPORT-v1.md` | 首次 MPS 评估与实测数据 |
+| `setup.sh` | 一键部署 |
+| `patch_model.py` | CUDA → 设备无关补丁 |
+| `backend.py` | 设备/精度/autocast/attention 策略 |
+| `engine.py` | 模型加载与单图推理 |
+| `svg_utils.py` | SVG 提取与结构统计 |
+| `run.py` | 统一 CLI |
+| `run_mps.py` | MPS 兼容入口 |
+| `bench.py` | manifest benchmark |
+| `tests/` | 无权重单测 |
+| `benchmark/` | benchmark manifest |
+| `docs/` | backend 设计说明 |
+| `render_compare.py` | SVG 渲染与并排对比 |
+| `model/` | 权重 + 已打补丁代码（本地生成，不提交） |
+| `model_code/` | 官方原始代码（setup 下载，不提交） |
+| `repo/` | 官方仓库克隆（本地参考，不提交） |
+| `testdata/` | 测试图 |
+| `outputs/` | 推理结果与对比图 |
+| `debug/` | 诊断脚本与实验日志 |
